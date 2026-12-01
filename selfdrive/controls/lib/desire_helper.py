@@ -65,6 +65,12 @@ ATC_TAP_S = 0.5
 # 30 km/h; the pre-turn lane changes on the 22-42-17 drive came at 13-23 km/h).
 ATC_TAP_SPEED_MIN = 15 * CV.KPH_TO_MS
 
+# lateralPlan.laneChangeHoldReason (_hold_reason): why a waiting change that
+# would otherwise start cannot start now.
+HOLD_NONE = 0
+HOLD_SIDE_CAR = 1    # a car in the blind zone on that side (or within the BSM hold after it)
+HOLD_NO_ROOM = 2     # no lane / room seen on that side, or a wall right beyond our line
+
 # Driver-blinker turn (no navigation). The driver's blinker alone, between 5
 # and 30 km/h, sends a turn desire once the road opens on that side: no lane and
 # no road edge there, open space beyond 4 m, for 0.25 s. carrot's
@@ -378,6 +384,7 @@ class DesireHelper:
     self.atc_tap_t = 0.              # driver's blinker on this long on the ATC path
     self.atc_tap_used = False        # this tap already moved the car one lane
     self.auto_start_pending = False  # waiting change will still start by itself (_auto_start_pending)
+    self.hold_reason = HOLD_NONE     # why that waiting change cannot start now (_hold_reason)
     self.atc_blinker = BLINKER_NONE  # side ATC asks for this frame (UI / log)
     # turn latch (see TURN_DONE_*)
     self.turn_latched = TURN_NONE
@@ -453,6 +460,7 @@ class DesireHelper:
 
     self._apply_turn_latch(carstate, active, driver_st)
     self.auto_start_pending = self._auto_start_pending(carstate, use_atc, driver_st)
+    self.hold_reason = self._hold_reason(carstate, use_atc, driver_st)
 
     if self.sides_valid:
       # carrot commits every frame: lane_change_available_released is an edge.
@@ -616,6 +624,37 @@ class DesireHelper:
     return (self.auto_lane_change_enabled and carstate.vEgo >= self.lane_change_low_speed and
             self.auto_lane_change_timer < AUTO_LCA_START_TIME + 0.25 and
             not self._near_point_no_lane_change())
+
+  def _hold_reason(self, carstate, use_atc, driver_st):
+    """Why a waiting lane change cannot start right now, for the UI
+    (lateralPlan.laneChangeHoldReason, 2026-12-02 on request: 자동 대기 read
+    the same whether the change was about to start or blocked).
+
+    Only while something would otherwise start it -- an unused ATC tap from
+    ATC_TAP_SPEED_MIN, or the driver path's automatic start / nudge -- and
+    away from a turn or fork point, where nothing starts at all and the UI
+    says 직접 변경. Each test is the one the start itself uses, so the label
+    clears the moment the block does.
+    """
+    if self.lane_change_state != LaneChangeState.preLaneChange or self._near_point_no_lane_change():
+      return HOLD_NONE
+    direction = self.lane_change_direction
+    if direction not in (LaneChangeDirection.left, LaneChangeDirection.right):
+      return HOLD_NONE
+    if use_atc:
+      if driver_st == BLINKER_NONE or self.atc_tap_used or carstate.vEgo < ATC_TAP_SPEED_MIN:
+        return HOLD_NONE
+      side = self.left if direction == LaneChangeDirection.left else self.right
+      if side.bsd_hold_counter > 0 or side.side_object_detected:
+        return HOLD_SIDE_CAR
+      if not side.room:
+        return HOLD_NO_ROOM
+      return HOLD_NONE
+    if self._blindspot_held(direction):
+      return HOLD_SIDE_CAR
+    if self._wall_on(direction) or not self._low_speed_room(carstate):
+      return HOLD_NO_ROOM
+    return HOLD_NONE
 
   def _near_point_no_lane_change(self):
     """Within ATC_TURN_NO_LANE_CHANGE_M of a turn point or ATC_FORK_NO_LANE_CHANGE_M

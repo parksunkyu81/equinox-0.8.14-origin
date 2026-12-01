@@ -70,7 +70,7 @@ QRect cachedTextRect(QHash<QString, QRect> &rects, const QString &text, Measure 
 
 // Blinker stage colours, shared by the screen border and the blinker label:
 // 0 sky blue = the car will not move over by itself (핸들 밀기 / 직접 변경 /
-// 직접 회전 / N km/h+), 1 orange = 자동 대기 or 회전 대기 (it will start on
+// 직접 회전 / N km/h+ / 공간 없음), 1 orange = 자동 대기 or 회전 대기 (it will start on
 // its own), 2 orange = moving over or turning now, told apart by a faster
 // blink, 3 red = 옆 차 대기, a car in the blind zone on that side holds the
 // change. Stage 0 was red until 2026-12-02: on the engaged green border red
@@ -3554,15 +3554,26 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
       stage = turning ? 2 : 1;
       text = turning ? "회전 중" : "회전 대기";
     }
-  } else if (armed && (lp.getLaneChangeDirection() == cereal::LateralPlan::LaneChangeDirection::LEFT
+  } else if (armed && (lp.getLaneChangeHoldReason() == 1 ||
+                       (lp.getLaneChangeDirection() == cereal::LateralPlan::LaneChangeDirection::LEFT
                          ? car_state.getLeftBlindspot()
                          : lp.getLaneChangeDirection() == cereal::LateralPlan::LaneChangeDirection::RIGHT &&
-                           car_state.getRightBlindspot())) {
+                           car_state.getRightBlindspot()))) {
     // A car in the blind zone on the change side: the planner holds the change
     // (desire_helper.py BSM hold) until it has been clear for a while. The same
-    // test as controlsd's laneChangeBlocked event (2026-12-02).
+    // test as controlsd's laneChangeBlocked event (2026-12-02), or the
+    // planner's own hold reason, which also covers the hold after the zone
+    // clears.
     stage = 3;
     text = "옆 차 대기";
+  } else if (armed && lp.getLaneChangeHoldReason() == 2) {
+    // The change would start (an unused ATC tap, the automatic start or a
+    // nudge) but the planner sees no lane or room on that side, or a wall
+    // right beyond our line (desire_helper.py _hold_reason, 2026-12-02 on
+    // request: 자동 대기 read the same whether it was about to go or blocked).
+    // Sky blue like the other "not by itself now" hints: it is not a hazard.
+    // It turns back to 자동 대기 the moment the room shows up.
+    text = "공간 없음";
   } else if (armed) {
     // The planner says whether the wait will still end on its own
     // (autoLaneChangePending, 2026-12-02). Speed alone read orange for a

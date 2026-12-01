@@ -1177,6 +1177,11 @@ struct LateralPlan @0xe1e9318e2ae8b51e {
   # the driver path's 1 s automatic window not yet passed, or an unused ATC tap.
   # The UI shows orange 자동 대기 only while this is set (2026-12-02).
   autoLaneChangePending @55 :Bool;
+  # Why that waiting change cannot start now (desire_helper.py HOLD_*):
+  # 0 nothing holds it, 1 a car in the blind zone on that side, 2 no lane or
+  # room seen on that side (or a wall right beyond our line). The UI shows red
+  # 옆 차 대기 / 공간 없음 (2026-12-02).
+  laneChangeHoldReason @56 :UInt8;
 
   enum Desire {
     none @0;

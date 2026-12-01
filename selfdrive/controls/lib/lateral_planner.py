@@ -460,6 +460,7 @@ class LateralPlanner:
     lateralPlan.autoLaneChangeTimer = 0 if self.DH.atc_owner else \
       int(AUTO_LCA_START_TIME) - int(self.DH.auto_lane_change_timer)
     lateralPlan.autoLaneChangePending = bool(self.DH.auto_start_pending)
+    lateralPlan.laneChangeHoldReason = int(self.DH.hold_reason)
 
     lateralPlan.totalCameraOffset = float(self.LP.total_camera_offset)
     # Compatibility diagnostics. The official-style planner no longer blocks
