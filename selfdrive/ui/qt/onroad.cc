@@ -133,7 +133,10 @@ OnroadWindow::OnroadWindow(QWidget *parent) : QWidget(parent) {
   // panel now takes (rightColumnLayout). It is a free child now, outside the
   // layouts, parked above the 페달 신호 tile by placeRecorder() each update.
   recorder = new ScreenRecoder(this);
-  recorder->move(bdr_s, bdr_s + 80);   // until the HUD has drawn the tile
+  // Hidden until placeRecorder() has its real spot (2026-12-01, on request):
+  // parked top-left until the HUD's first frame, it showed there on load and
+  // then jumped to the top right.
+  recorder->hide();
   recorder->raise();
   alerts->raise();
 
@@ -207,8 +210,9 @@ void OnroadWindow::placeRecorder() {
   const int bx = nvg->width() - EDGE - recorder->width();
   const int by = std::max(EDGE, tile.top() - GAP - recorder->height());
   const QPoint target = nvg->mapTo(this, QPoint(bx, by));
-  if (recorder->pos() != target) {
+  if (recorder->pos() != target || recorder->isHidden()) {
     recorder->move(target);
+    recorder->show();
     recorder->raise();
     alerts->raise();
   }
