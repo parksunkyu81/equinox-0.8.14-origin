@@ -3561,7 +3561,18 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
       stage = 1;
       text = "자동 대기";
     } else {
-      text = atc_lane ? "직접 변경" : "핸들 밀기";
+      // Near a turn (100 m) or fork (60 m) point no change starts at all, not
+      // even on a nudge (desire_helper.py _near_point_no_lane_change), so the
+      // driver moves across by hand: never ask for a nudge there.
+      bool near_point = false;
+      if (ndaFresh(sm)) {
+        const float dist = sm["roadLimitSpeed"].getRoadLimitSpeed().getXDistToTurn();
+        const bool fork = atc.startsWith("fork left") || atc.startsWith("fork right");
+        const bool turn = atc.startsWith("turn left") || atc.startsWith("turn right") ||
+                          atc.startsWith("atc left") || atc.startsWith("atc right");
+        near_point = dist > 0.f && ((fork && dist <= 60.f) || (turn && dist <= 100.f));
+      }
+      text = (atc_lane || near_point) ? "직접 변경" : "핸들 밀기";
     }
   } else {
     // planner isn't arming: not engaged, or under LANE_CHANGE_SPEED_MIN

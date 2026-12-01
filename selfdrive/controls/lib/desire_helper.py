@@ -202,6 +202,16 @@ def turn_start_m(v_ego, right=False):
 # after each. 100 m stops the 68, 88 and 89 m ones; the day's completed ATC lane
 # changes all started 123 m or further out.
 ATC_TURN_NO_LANE_CHANGE_M = 100.
+# No lane change starts this close to a fork (나들목 / 갈림길) point either, on
+# any path: the ATC tap, the driver path's automatic start or a nudge, and on
+# either side. The ATC rule above was made for turns only, and the driver path
+# had none. Over 56 drives (2026-11-22..12-01) the lane changes that started
+# 8-47 m before a fork point were all fought or cut short by the driver's hand
+# (12-01--07-52-24 4318 s at 22 m, 4347 s at 47 m with -3.8 torque against it,
+# which still finished 7 m out), while those from 74-81 m were not. 60 m sits
+# between. Moving to the exit lane is what a fork asks for, so the limit is
+# kept well short of the turn's 100 m. A change already under way finishes.
+ATC_FORK_NO_LANE_CHANGE_M = 60.
 ATC_TURN_TYPES = ("atc left", "atc right", "turn left", "turn right")
 
 # Turn desire re-pulse. modeld hands the model a desire only on its rising
@@ -600,11 +610,27 @@ class DesireHelper:
     if self.lane_change_state != LaneChangeState.preLaneChange:
       return False
     if use_atc:
-      near_turn = self.atc_type in ATC_TURN_TYPES and 0. < self.atc_dist <= ATC_TURN_NO_LANE_CHANGE_M
-      return (driver_st != BLINKER_NONE and not self.atc_tap_used and not near_turn and
+      return (driver_st != BLINKER_NONE and not self.atc_tap_used and
+              not self._near_point_no_lane_change() and
               carstate.vEgo >= ATC_TAP_SPEED_MIN)
     return (self.auto_lane_change_enabled and carstate.vEgo >= self.lane_change_low_speed and
-            self.auto_lane_change_timer < AUTO_LCA_START_TIME + 0.25)
+            self.auto_lane_change_timer < AUTO_LCA_START_TIME + 0.25 and
+            not self._near_point_no_lane_change())
+
+  def _near_point_no_lane_change(self):
+    """Within ATC_TURN_NO_LANE_CHANGE_M of a turn point or ATC_FORK_NO_LANE_CHANGE_M
+    of a fork point, whatever the instruction's state (prepare / canceled) and
+    whichever blinker: no lane change may start (2026-12-02). Before, the
+    turn rule held only on the ATC path, so a blinker on the other side, or
+    one after the driver had cancelled the instruction, went to the driver
+    path and could start a change right before the point."""
+    if not self.atc_dist > 0.:
+      return False
+    if self.atc_type.startswith(("fork left", "fork right")):
+      return self.atc_dist <= ATC_FORK_NO_LANE_CHANGE_M
+    if self.atc_type.startswith(ATC_TURN_TYPES):
+      return self.atc_dist <= ATC_TURN_NO_LANE_CHANGE_M
+    return False
 
   def _low_speed_room(self, carstate):
     """Under LANE_CHANGE_LOW_SPEED: a lane or a road edge a lane away on the change side."""
@@ -658,7 +684,7 @@ class DesireHelper:
           # count restarts, so it runs again AUTO_LCA_START_TIME after the zone
           # has been clear for BSM_HOLD_S.
           self.auto_lane_change_timer = 0.0
-        elif torque_applied:
+        elif torque_applied and not self._near_point_no_lane_change():
           self.lane_change_state = LaneChangeState.laneChangeStarting
 
       # LaneChangeState.laneChangeStarting
@@ -1100,8 +1126,9 @@ class DesireHelper:
               can_start = (driver_enabled and not self.atc_tap_used and
                            self.atc_tap_t >= ATC_TAP_S and v_ego >= ATC_TAP_SPEED_MIN and
                            side.room and not side.side_object_detected and not bsd_active)
-              # Close to a turn point the blinker is the turn (ATC_TURN_NO_LANE_CHANGE_M).
-              if self.atc_type in ATC_TURN_TYPES and 0. < self.atc_dist <= ATC_TURN_NO_LANE_CHANGE_M:
+              # Close to a turn point the blinker is the turn, and close to a fork
+              # point no change starts either (_near_point_no_lane_change).
+              if self._near_point_no_lane_change():
                 can_start = False
               if can_start:
                 self.atc_tap_used = True
