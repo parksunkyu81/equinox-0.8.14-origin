@@ -4,7 +4,8 @@
   idle      방지턱 없음. 제한 없음.
   approach  TmapNda가 방지턱을 알려줌(이벤트 detect). 미리 페달을 떼서 타력으로 줄인다:
             목표 = 지금부터 타력만으로 SLOW_DIST_M 지점에 BUMP_SPEED_KPH가 되는 속도
-            (실측 타력 감속 COAST_DECEL로 계산). 30km/h면 약 120m 전부터 페달을 뗀다.
+            (실측 타력 감속 COAST_DECEL로 계산)을 COAST_START_SCALE(절반) 거리에서 시작한다.
+            30km/h면 약 70m 전부터 페달을 뗀다 (2026-12-01 전에는 약 110m).
   slow      방지턱 SLOW_DIST_M(20m) 안(이벤트 slow): 목표 BUMP_SPEED_KPH(20km/h).
   between   방지턱을 넘음(이벤트 pass). 목표를 BETWEEN_SPEED_KPH(20km/h)로 그대로 유지한다.
             방지턱 속도와 사이 속도가 같아서 연달아 있는 방지턱은 20km/h 한 속도로 이어
@@ -72,6 +73,11 @@ class SpeedBumpPlanner:
   COAST_DECEL = COAST_DECEL
   # 페달을 떼고 실제로 줄기 시작하기까지의 지연 보상: 이만큼 앞 위치 기준으로 목표 계산
   LOOKAHEAD_S = 1.0
+  # 타력 감속 시작 거리 배율 (2026-12-01, 요청: 절반). 1.0이면 20m 지점에서 딱 20km/h가 되는
+  # 거리부터 줄였는데, 방지턱 많은 길에서 너무 일찍 줄어 방지턱 20개 중 14개에서 운전자가
+  # 70~170m 앞에서 엑셀을 다시 밟았다(12-01 로그, 실제 통과 33~40km/h). 절반이면 30/40km/h
+  # 접근 시 70/126m 앞에서 떼고 약 22/28km/h로 넘는다(브레이크 없이 타력만, 시뮬레이션).
+  COAST_START_SCALE = 0.5
   BETWEEN_SPEED_KPH = 20.  # 방지턱 사이 상한 (= 방지턱 속도: 연달아 있으면 한 속도로 넘는다)
   BETWEEN_MIN_KPH = 20.    # 방지턱 사이에서 다음 방지턱 20m 지점까지 지킬 속도
   RAMP_KPH_S = 3.0         # 넘은 뒤 BETWEEN_SPEED_KPH까지 초당 3km/h (두 값이 같으면 쓰이지 않음)
@@ -171,7 +177,8 @@ class SpeedBumpPlanner:
 
     dist_m은 방지턱까지 남은 거리. SLOW_DIST_M 안쪽은 BUMP_SPEED_KPH.
     """
-    return coast_start_kph(cls.BUMP_SPEED_KPH, dist_m - cls.SLOW_DIST_M, cls.COAST_DECEL)
+    return coast_start_kph(cls.BUMP_SPEED_KPH, (dist_m - cls.SLOW_DIST_M) / cls.COAST_START_SCALE,
+                           cls.COAST_DECEL)
 
   def _target(self, v_ego_ms):
     if self.tracking and self._slow:
@@ -181,7 +188,8 @@ class SpeedBumpPlanner:
       # 미리 페달 떼기: 응답 지연만큼 앞 위치 기준.
       # 방지턱 사이에서는 20m 지점에 BETWEEN_MIN_KPH로 닿게만 줄인다.
       end_kph = self.BETWEEN_MIN_KPH if self.between else self.BUMP_SPEED_KPH
-      target = coast_start_kph(end_kph, self.est_dist - v_ego_ms * self.LOOKAHEAD_S - self.SLOW_DIST_M,
+      plan_m = (self.est_dist - v_ego_ms * self.LOOKAHEAD_S - self.SLOW_DIST_M) / self.COAST_START_SCALE
+      target = coast_start_kph(end_kph, plan_m,
                                self.COAST_DECEL)
     if self.between:
       if target is None:
