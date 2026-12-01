@@ -176,10 +176,19 @@ ATC_TURN_FORCE_M = 40.
 ATC_TURN_START_BASE_M = 15.
 ATC_TURN_START_S = 2.
 ATC_TURN_START_MIN_M = 15.
+# Right turns start this much further out (2026-12-01, on request). A right
+# turn takes the near corner: over 113 navigation turns (2026-11-22..25 and
+# 12-01) the heading reached 10 deg at a navigation distance of p50 17.4 m for
+# right turns against 10.2 m for left. On 12-01--07-52-24 (4565 s, 12 km/h)
+# the driver was already turning at 24-29 m and the desire came at 24 m.
+ATC_TURN_RIGHT_EXTRA_M = 7.
 
 
-def turn_start_m(v_ego):
-  return min(ATC_TURN_FORCE_M, max(ATC_TURN_START_MIN_M, ATC_TURN_START_BASE_M + max(0., v_ego) * ATC_TURN_START_S))
+def turn_start_m(v_ego, right=False):
+  base = ATC_TURN_START_BASE_M + max(0., v_ego) * ATC_TURN_START_S
+  if right:
+    base += ATC_TURN_RIGHT_EXTRA_M
+  return min(ATC_TURN_FORCE_M, max(ATC_TURN_START_MIN_M, base))
 # No lane change starts this close to an ATC turn point: the blinker waits as
 # the turn, and ATC_TURN_FORCE_M turns it into the turn desire.
 # 2026-11-24--01-18-04 at 747 s: the blinker put on 132 m before a left turn
@@ -249,6 +258,27 @@ TURN_NEAR_BENT_M = 2.
 # for 0.10-0.15 s (5 of 12 cancels, e.g. 239.1 s at 84 deg in a turn the car
 # then finished). The other blinker still cancels at once.
 TURN_CANCEL_PRESS_S = 0.2
+# A hold already there when the turn starts is not a cancel (2026-12-01, on
+# request). 12-01--07-07-23 at 1041.8 s: the driver had held the wheel with
+# -1.3..-2.5 (rightward) since before a left turn's desire; the latch read it
+# as a 0.2 s push back and ended the turn as the wheel began to turn left (the
+# car still turned on the model alone). Such a hold is ignored until the hand
+# lets go for TURN_HOLD_RELEASE_S; a push that starts after that cancels as
+# before, and a push this hard cancels even while the hold is ignored.
+TURN_HOLD_RELEASE_S = 0.3
+TURN_CANCEL_HARD_TORQUE = 3.0
+# Once the car has turned this far, a push back is the hand catching the
+# spinning wheel, not a cancel (only a TURN_CANCEL_HARD_TORQUE push still is).
+# Same 07-07-23 turn: the hand let go for 1.3 s, then caught the wheel at
+# 136 deg, ~13 deg into the turn, for 0.23 s. The 11-27 deliberate cancels
+# came before the turn began; its mid-turn catches (e.g. 239.1 s at 84 deg)
+# were the false ones.
+TURN_CANCEL_MAX_HEADING_DEG = 10.
+# ... but a push with the wheel already this far the other way is the driver
+# winning against the turn, and cancels whatever came before: on
+# 11-27--01-27-06 (497-501 s) the driver held a left turn off at 21-9 m with
+# the wheel at -17..-36 deg; without this rule the desire stayed on.
+TURN_CANCEL_WHEEL_AGAINST_DEG = 5.
 
 
 class DesireHelper:
@@ -326,6 +356,11 @@ class DesireHelper:
     self.turn_cancel_lock = False
     self.turn_cancel_saw_off = False   # the blinker has been off since the cancel
     self.turn_opp_press_t = 0.         # driver pushing against the latched turn this long
+    # Time since the driver last pressed the wheel each way (TURN_HOLD_RELEASE_S).
+    self.drv_free_left_t = 1e3
+    self.drv_free_right_t = 1e3
+    self.turn_hold_ignore = False      # a hold already there at the turn's start
+    self.turn_hold_free_t = 0.
     self.atc_turn_open = 0             # frames the ATC side has read as open road
     self.atc_dist = 0.               # navigation distance to the point [m] (0: unknown)
     self.atc_side = BLINKER_NONE     # side of the current instruction
@@ -689,6 +724,12 @@ class DesireHelper:
 
   def _apply_turn_latch(self, carstate, active, driver_st):
     """Hold a started turn desire until the car has turned (TURN_DONE_*)."""
+    # Every frame, latched or not: how long since the hand last pressed each way
+    # (GM steeringTorque: + left, - right).
+    pressed = bool(carstate.steeringPressed)
+    self.drv_free_left_t = 0. if pressed and carstate.steeringTorque > 0 else self.drv_free_left_t + DT_MDL
+    self.drv_free_right_t = 0. if pressed and carstate.steeringTorque < 0 else self.drv_free_right_t + DT_MDL
+
     if self.turn_latched == TURN_NONE:
       if self.turn_direction == TURN_NONE:
         return
@@ -699,6 +740,12 @@ class DesireHelper:
       self.turn_dist_m = 0.
       self.turn_end_reason = ""
       self.turn_opp_press_t = 0.
+      # A hand already pressing against the turn's side (within the last
+      # TURN_HOLD_RELEASE_S) is a hold, not a cancel (TURN_HOLD_RELEASE_S).
+      against_free_t = (self.drv_free_right_t if self.turn_latched == TURN_LEFT
+                        else self.drv_free_left_t)
+      self.turn_hold_ignore = against_free_t < TURN_HOLD_RELEASE_S
+      self.turn_hold_free_t = 0.
 
     left = self.turn_latched == TURN_LEFT
     v = max(0., carstate.vEgo)
@@ -709,7 +756,17 @@ class DesireHelper:
     opposite_blinker = driver_st == (BLINKER_RIGHT if left else BLINKER_LEFT)
     pushing_back = carstate.steeringPressed and (
       carstate.steeringTorque < 0 if left else carstate.steeringTorque > 0)
-    self.turn_opp_press_t = self.turn_opp_press_t + DT_MDL if pushing_back else 0.
+    if self.turn_hold_ignore:
+      self.turn_hold_free_t = 0. if pushing_back else self.turn_hold_free_t + DT_MDL
+      if self.turn_hold_free_t >= TURN_HOLD_RELEASE_S - 1e-6:
+        self.turn_hold_ignore = False      # let go: a new push counts again
+    wheel_toward = carstate.steeringAngleDeg * (1. if left else -1.)
+    soft_push_counts = (not self.turn_hold_ignore and
+                        self.turn_heading_deg < TURN_CANCEL_MAX_HEADING_DEG)
+    counted_push = pushing_back and (soft_push_counts or
+                                     abs(carstate.steeringTorque) >= TURN_CANCEL_HARD_TORQUE or
+                                     wheel_toward <= -TURN_CANCEL_WHEEL_AGAINST_DEG)
+    self.turn_opp_press_t = self.turn_opp_press_t + DT_MDL if counted_push else 0.
     opposite_press = self.turn_opp_press_t >= TURN_CANCEL_PRESS_S - 1e-6
     wheel_toward = carstate.steeringAngleDeg * (1. if left else -1.)
     self.driver_turn_off_t = self.driver_turn_off_t + DT_MDL if driver_st == BLINKER_NONE else 0.
@@ -901,7 +958,7 @@ class DesireHelper:
       # road edge reads. The blinker waits as a lane change that cannot start
       # inside ATC_TURN_NO_LANE_CHANGE_M (further out a tap still moves the car
       # one lane toward the turn).
-      start_m = turn_start_m(v_ego)
+      start_m = turn_start_m(v_ego, right="right" in self.atc_type)
       if self.atc_turn_open >= DRIVER_TURN_OPEN_FRAMES:
         start_m = ATC_TURN_FORCE_M
       if (self.atc_type in ATC_TURN_TYPES and self.maneuver_type == "turn" and
