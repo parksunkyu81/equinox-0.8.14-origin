@@ -1173,6 +1173,10 @@ struct LateralPlan @0xe1e9318e2ae8b51e {
   curveProfileCurvatures @52 :List(Float64);
   curveProfileTimes @53 :List(Float64);
   curveProfileDistances @54 :List(Float64);
+  # A waiting lane change (preLaneChange) the car will still start by itself:
+  # the driver path's 1 s automatic window not yet passed, or an unused ATC tap.
+  # The UI shows orange 자동 대기 only while this is set (2026-12-02).
+  autoLaneChangePending @55 :Bool;
 
   enum Desire {
     none @0;

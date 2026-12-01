@@ -367,6 +367,7 @@ class DesireHelper:
     self.atc_stale_blinker = BLINKER_NONE  # driver blinker already on when it started
     self.atc_tap_t = 0.              # driver's blinker on this long on the ATC path
     self.atc_tap_used = False        # this tap already moved the car one lane
+    self.auto_start_pending = False  # waiting change will still start by itself (_auto_start_pending)
     self.atc_blinker = BLINKER_NONE  # side ATC asks for this frame (UI / log)
     # turn latch (see TURN_DONE_*)
     self.turn_latched = TURN_NONE
@@ -441,6 +442,7 @@ class DesireHelper:
       self._update_driver_turn(carstate, active, driver_st)
 
     self._apply_turn_latch(carstate, active, driver_st)
+    self.auto_start_pending = self._auto_start_pending(carstate, use_atc, driver_st)
 
     if self.sides_valid:
       # carrot commits every frame: lane_change_available_released is an edge.
@@ -581,6 +583,28 @@ class DesireHelper:
     if direction == LaneChangeDirection.right:
       return self.wall_s['right'] >= WALL_HOLD_S
     return False
+
+  def _auto_start_pending(self, carstate, use_atc, driver_st):
+    """A waiting lane change the car will still start without a nudge
+    (lateralPlan.autoLaneChangePending, the UI's orange 자동 대기).
+
+    Legacy path: the automatic start fires only while auto_lane_change_timer
+    is inside (AUTO_LCA_START_TIME, +0.25 s), and the timer stops past that
+    window. So a blinker put on under LaneChangeLowSpeed and held while the
+    car speeds up, or held on after a change, never starts by itself again,
+    though the speed alone says it would (2026-12-02). A blind-zone or wall
+    hold resets the timer, so that wait is still pending.
+    ATC path: one lane per tap; after the tap is used the next needs a fresh
+    one, and within ATC_TURN_NO_LANE_CHANGE_M of a turn point none starts.
+    """
+    if self.lane_change_state != LaneChangeState.preLaneChange:
+      return False
+    if use_atc:
+      near_turn = self.atc_type in ATC_TURN_TYPES and 0. < self.atc_dist <= ATC_TURN_NO_LANE_CHANGE_M
+      return (driver_st != BLINKER_NONE and not self.atc_tap_used and not near_turn and
+              carstate.vEgo >= ATC_TAP_SPEED_MIN)
+    return (self.auto_lane_change_enabled and carstate.vEgo >= self.lane_change_low_speed and
+            self.auto_lane_change_timer < AUTO_LCA_START_TIME + 0.25)
 
   def _low_speed_room(self, carstate):
     """Under LANE_CHANGE_LOW_SPEED: a lane or a road edge a lane away on the change side."""

@@ -3552,10 +3552,12 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
       text = turning ? "회전 중" : "회전 대기";
     }
   } else if (armed) {
-    const bool fast = car_state.getVEgo() >= lane_change_low_speed_kph / 3.6f;
-    const bool auto_start = atc_lane ? car_state.getVEgo() >= 15 / 3.6f
-                                     : (lp.getAutoLaneChangeEnabled() && fast);
-    if (auto_start) {
+    // The planner says whether the wait will still end on its own
+    // (autoLaneChangePending, 2026-12-02). Speed alone read orange for a
+    // blinker held while the car sped past LaneChangeLowSpeed, or held on
+    // after a change: the 1 s automatic window had passed, so a nudge (or,
+    // under ATC, a fresh tap) was needed.
+    if (lp.getAutoLaneChangePending()) {
       stage = 1;
       text = "자동 대기";
     } else {
