@@ -207,6 +207,9 @@ CURVE_SLOWDOWN_MIN_SPEED_KPH = MIN_CURVE_SPEED * CV.MS_TO_KPH / CURVE_ENTRY_SPEE
 # Confirmation state survives to here, so speed noise at the gate cannot keep
 # resetting it while the car sits just below.
 CURVE_SLOWDOWN_RELEASE_KPH = CURVE_SLOWDOWN_MIN_SPEED_KPH - 1.0
+# 'ATC 회전 목표 속도 감속중' shows only while the ATC cap is within this much
+# (cluster units) above the car's speed, i.e. actually holding it down.
+ATC_SLOWDOWN_BIND_CLU = 2.0
 LDW_MIN_SPEED = 31 * CV.MPH_TO_MS
 LANE_DEPARTURE_THRESHOLD = 0.1
 
@@ -1151,10 +1154,15 @@ class Controls:
         # ATC is slowing the car for an intersection turn (xTurnInfo 1 left /
         # 2 right, the turns that use the Community 회전 목표 속도): the HUD says
         # so until the car is within 1 km/h of the target (update_events).
+        # The cap must also be holding the car: ATC "wins" with no camera ahead
+        # even when its curve is still far above the car (12-01 drive: a turn
+        # 3-4 km out, cap 130 km/h, the line stayed up at 80 km/h right after
+        # every speed bump, whose own limit had only been hiding it).
         self.atc_turn_slowdown_kph = 0
         rls_now = road_speed_limiter.roadLimitSpeed
         if (getattr(road_speed_limiter, 'atc_applied', False) and rls_now is not None and
-                int(rls_now.xTurnInfo) in (1, 2)):
+                int(rls_now.xTurnInfo) in (1, 2) and
+                0 < apply_limit_speed < v_ego_clu + ATC_SLOWDOWN_BIND_CLU):
             turn_target_kph = float(rls_now.atcTargetSpeed)
             if turn_target_kph > 0. and vEgo * CV.MS_TO_KPH > turn_target_kph + 1.:
                 self.atc_turn_slowdown_kph = int(round(turn_target_kph))
