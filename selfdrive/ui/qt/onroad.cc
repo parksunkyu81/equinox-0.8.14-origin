@@ -70,10 +70,12 @@ QRect cachedTextRect(QHash<QString, QRect> &rects, const QString &text, Measure 
 
 // Blinker stage colours, shared by the screen border and the blinker label:
 // 0 sky blue = the car will not move over by itself (핸들 밀기 / 직접 변경 /
-// 직접 회전 / N km/h+ / 공간 없음), 1 orange = 자동 대기 or 회전 대기 (it will start on
-// its own), 2 orange = moving over or turning now, told apart by a faster
-// blink, 3 red = 옆 차 대기, a car in the blind zone on that side holds the
-// change. Stage 0 was red until 2026-12-02: on the engaged green border red
+// 직접 회전 / N km/h+), 1 orange = 회전 대기 (the turn will start on its
+// own) and hazards, 2 orange = moving over or turning now, told apart by a
+// faster blink, 3 red = the change cannot start now: 옆 차 대기 (a car in the
+// blind zone on that side) or 공간 없음 (no lane or room seen there), 4 green
+// = 자동 대기, it will move over by itself (green and red split out of orange
+// and sky blue on request, 2026-12-02). Stage 0 was red until 2026-12-02: on the engaged green border red
 // reads as the alert status, so a plain "do it yourself" looked like a fault;
 // red is kept for the one case that is a hazard. laneChangeStage (by
 // drawTurnSignals) picks the stage.
@@ -83,6 +85,7 @@ static QColor laneChangeStageColor(int stage) {
     case 2: return QColor(255, 140, 0);   // orange too since 2026-11-28 (on request); it blinks faster
     case 1: return QColor(255, 140, 0);
     case 3: return QColor(255, 40, 40);
+    case 4: return QColor(0, 230, 90);    // brighter than the engaged border's dark green
     default: return QColor(0, 180, 255);
   }
 }
@@ -3571,8 +3574,9 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
     // nudge) but the planner sees no lane or room on that side, or a wall
     // right beyond our line (desire_helper.py _hold_reason, 2026-12-02 on
     // request: 자동 대기 read the same whether it was about to go or blocked).
-    // Sky blue like the other "not by itself now" hints: it is not a hazard.
-    // It turns back to 자동 대기 the moment the room shows up.
+    // Red like 옆 차 대기 (on request): the change cannot start now. It turns
+    // back to 자동 대기 the moment the room shows up.
+    stage = 3;
     text = "공간 없음";
   } else if (armed) {
     // The planner says whether the wait will still end on its own
@@ -3581,7 +3585,7 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
     // after a change: the 1 s automatic window had passed, so a nudge (or,
     // under ATC, a fresh tap) was needed.
     if (lp.getAutoLaneChangePending()) {
-      stage = 1;
+      stage = 4;
       text = "자동 대기";
     } else {
       // Near a turn (100 m) or fork (60 m) point no change starts at all, not
