@@ -899,7 +899,11 @@ class DesireHelper:
 
     # Opposite driver blinker: ATC off -- for good if the driver put it on
     # during this instruction, only while it stays on if it was left over.
-    if driver_blinker_state != BLINKER_NONE and atc_blinker_state != BLINKER_NONE and driver_blinker_state != atc_blinker_state:
+    # Hazards (both, 2026-12-02: carstate reads TurnSignals 3 as both) are not
+    # an opposite blinker: they hold nothing to cancel, since every ATC action
+    # waits for a single driver blinker anyway.
+    if driver_blinker_state in (BLINKER_LEFT, BLINKER_RIGHT) and atc_blinker_state != BLINKER_NONE and \
+       driver_blinker_state != atc_blinker_state:
       atc_blinker_state = BLINKER_NONE
       if driver_blinker_state != self.atc_stale_blinker:
         self.atc_active = 2

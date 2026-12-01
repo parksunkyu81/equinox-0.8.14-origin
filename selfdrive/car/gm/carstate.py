@@ -7,7 +7,7 @@ from opendbc.can.parser import CANParser
 from selfdrive.car.interfaces import CarStateBase
 from selfdrive.car.gm.values import DBC, CAR, EV_CAR, AccState, CanBus, STEER_THRESHOLD
 from selfdrive.car.gm.bsm_raw_log import BsmRawLog, BUTTON_RAW_LOG_PATH
-from selfdrive.car.gm.distance_button_log import DistanceButtonLog
+from selfdrive.car.gm.distance_button_log import DistanceButtonLog, TurnSignalLog
 from common.realtime import sec_since_boot
 
 
@@ -27,6 +27,7 @@ class CarState(CarStateBase):
     self.distance_button_log = DistanceButtonLog()
     self.distance_button = False
     self.button_raw_log = BsmRawLog(BUTTON_RAW_LOG_PATH)
+    self.turn_signal_log = TurnSignalLog()
 
   def update(self, pt_cp, loopback_cp):
     ret = car.CarState.new_message()
@@ -97,8 +98,14 @@ class CarState(CarStateBase):
 
     # 1 - latched
     ret.seatbeltUnlatched = pt_cp.vl["BCMDoorBeltStatus"]["LeftSeatBelt"] == 0
-    ret.leftBlinker = pt_cp.vl["BCMTurnSignals"]["TurnSignals"] == 1
-    ret.rightBlinker = pt_cp.vl["BCMTurnSignals"]["TurnSignals"] == 2
+    # TurnSignals is two bits, left lamp and right lamp; the DBC names only 1
+    # and 2. Hazards should light both (3), which read as neither, so the HUD's
+    # both-sides border (e65b60c6) never showed (2026-12-02 report). Not yet
+    # seen on CAN: turn_signal_raw.jsonl gets one line per episode of 3.
+    turn_signals = int(pt_cp.vl["BCMTurnSignals"]["TurnSignals"])
+    ret.leftBlinker = turn_signals in (1, 3)
+    ret.rightBlinker = turn_signals in (2, 3)
+    self.turn_signal_log.update(turn_signals, sec_since_boot(), ret.vEgo)
     #TODO: JJS: Add hasEPB to cereal and use detection rather than hard coding...
     #if self.CP.hasEPB:
     self.park_brake = pt_cp.vl["EPBStatus"]["EPBClosed"]
