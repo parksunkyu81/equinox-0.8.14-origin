@@ -2545,7 +2545,11 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // above that. Skipped until drawSpeedLimit has published the badge's box
     // (it runs earlier in drawHud, and publishes even when it draws nothing).
     if (nda_badge_top_ > 0) {
-      const int speed_row = nda_badge_top_ - PANEL_GAP - SD / 2;
+      // 20 px more air over the NDA/HDA badge than the right-hand block's
+      // PANEL_GAP (2026-12-01, on request: the lower row sat right on the
+      // badge). The record button follows the group up (placeRecorder).
+      constexpr int NDA_BADGE_GAP = PANEL_GAP + 20;
+      const int speed_row = nda_badge_top_ - NDA_BADGE_GAP - SD / 2;
       const int speed_row_top = speed_row - SD - SGAP_Y;
       // Centred on the badge, but pushed right if that would take the left
       // column off the screen. The badge sits at x 30 with its centre at 135,
@@ -2593,7 +2597,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       // 자동 출발, right of 페달 강도 on its row (below 조향 신호). Shows and,
       // on a tap, flips the Community "Activate stop accel boost" toggle
       // (ActiveStopAccelBoost). Matched to 페달 강도: same size_ref and scale.
-      // On the 1880 x 1040 HUD it spans 338..478 x 455..595; the left blinker
+      // On the 1880 x 1040 HUD it spans 338..478 x 435..575; the left blinker
       // band starts right of it (drawTurnSignals).
       const int auto_launch_x = scol_r + SD + SGAP_X;
       statusCircle(auto_launch_x, speed_row, "자동 출발", auto_launch_on_ ? "ON" : "OFF",
