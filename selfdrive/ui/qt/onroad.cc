@@ -2170,11 +2170,12 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     p.drawPixmap(-ic_wheel.width() / 2, -ic_wheel.height() / 2, ic_wheel);
     // The top marker rides on the rim now that the photo fills the inside.
     // 9 px radius with a 3 px white ring (2026-12-01, on request: the old
-    // 3.5 px dot was lost against the photo), kept inside the disc.
+    // 3.5 px dot was lost against the photo). Centred on the rim line, where
+    // the old dot sat, so it straddles the disc's edge.
     constexpr qreal MARK_R = 9.0;
     p.setPen(QPen(QColor(255, 255, 255, 240), 3));
     p.setBrush(QColor(255, 40, 40, 255));
-    p.drawEllipse(QPointF(0, -(wheel_d / 2.0 - MARK_R - 3)), MARK_R, MARK_R);
+    p.drawEllipse(QPointF(0, -(wheel_d / 2.0 - 3.5)), MARK_R, MARK_R);
     p.restore();
 
     // Angle readout, centred under the wheel. The icon shows direction and
