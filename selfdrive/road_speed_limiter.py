@@ -963,6 +963,16 @@ def main():
   atc_runner = AtcRunner()
   server.navi_ref = atc_runner.navi
   section_log = SectionLog()
+  # Whole-route overview map (Community ShowRouteMap): HTTP 7713 route receiver
+  # and the car's progress along it. A failure here must never stop the limits.
+  try:
+    # Imported here: controlsd imports this module for RoadSpeedLimiter and
+    # must not pull in the HTTP server.
+    from selfdrive.route_map import RouteMap
+    route_map = RouteMap()
+  except Exception as e:
+    print("road_speed_limiter: route map unavailable:", e)
+    route_map = None
   last_sdp_t = -1e9
 
   with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
@@ -991,6 +1001,11 @@ def main():
             section_log.update(now, apilot, server.json_road_limit, atc_runner.v_ego)
           except Exception as e:
             print("road_speed_limiter: section log failed:", e)
+          if route_map is not None:
+            try:
+              route_map.update(now, apilot, atc_runner.v_ego)
+            except Exception as e:
+              print("road_speed_limiter: route map update failed:", e)
 
           dat = messaging.new_message()
           dat.init('roadLimitSpeed')
@@ -1031,6 +1046,11 @@ def main():
             atc_runner.fill(dat.roadLimitSpeed)
           except Exception as e:
             print("road_speed_limiter: ATC fill failed:", e)
+          if route_map is not None:
+            try:
+              route_map.fill(dat.roadLimitSpeed, now)
+            except Exception as e:
+              print("road_speed_limiter: route map fill failed:", e)
 
           roadLimitSpeed.send(dat.to_bytes())
           # Was once per loop, i.e. once per packet or per 1 s timeout; the loop

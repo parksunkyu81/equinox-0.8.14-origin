@@ -1,0 +1,35 @@
+#pragma once
+
+// Whole-route overview map above the thermal strip and traffic light
+// (Community toggle ShowRouteMap, 2026-12-02).
+//
+// The route comes from selfdrive/route_map.py (the Kakao route TmapNda posts on
+// HTTP 7713), written to ROUTE_FILE once per route; roadLimitSpeed carries its
+// version and the car's progress along it. The whole route is fitted to the box
+// north-up, so the view never moves: the OSM background (84 MB of 0.01 deg zlib
+// tiles in /data/media/0/minimap) and the route line are rendered once per
+// route on a worker thread. A paint then blits that image, re-tints the driven
+// part only when it has grown by a few pixels, and draws the car arrow and the
+// progress bar. Without the map files the route is drawn on a plain background.
+
+#include <QImage>
+#include <QPainter>
+#include <QRect>
+
+#include <memory>
+
+#include "cereal/gen/cpp/log.capnp.h"
+
+class RouteMapView {
+public:
+  RouteMapView();
+  ~RouteMapView();
+  // Draws into box: the map when nda carries a placed route, a short "waiting
+  // for the route" card while a guidance is running without one, else nothing.
+  void draw(QPainter &p, const QRect &box, const cereal::RoadLimitSpeed::Reader &nda);
+
+  struct State;   // shared with the worker thread
+
+private:
+  std::shared_ptr<State> st_;
+};

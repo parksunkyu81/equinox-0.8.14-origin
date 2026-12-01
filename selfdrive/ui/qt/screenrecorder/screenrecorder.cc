@@ -31,7 +31,7 @@ ScreenRecoder::ScreenRecoder(QWidget *parent) : QPushButton(parent)
   started = 0;
   frame = 0;
 
-  const int size = 190;
+  const int size = RECORDER_SIZE;
   setFixedSize(size, size);
   setFocusPolicy(Qt::NoFocus);
   connect(this, SIGNAL(pressed()),this,SLOT(btnPressed()));
@@ -87,7 +87,8 @@ void ScreenRecoder::paintEvent(QPaintEvent *event) {
     p.setBrush(QBrush(QColor::fromRgbF(0, 0, 0, 0)));
     p.drawEllipse(r);
 
-    r -= QMargins(40, 40, 40, 40);
+    const int inner = width() * 40 / 190;   // the 190 px button's 40 px, scaled
+    r -= QMargins(inner, inner, inner, inner);
     p.setPen(Qt::NoPen);
 
     QColor bg = recording ? recording_color : QColor::fromRgbF(0, 0, 0, 0.3);

@@ -12,6 +12,9 @@
 #include "blocking_queue.h"
 #include "selfdrive/ui/ui.h"
 
+// Button size: the ACC tile's 140 px since 2026-12-02 (was 190).
+constexpr int RECORDER_SIZE = 140;
+
 class ScreenRecoder : public QPushButton {
   Q_OBJECT
 

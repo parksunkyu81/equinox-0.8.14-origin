@@ -10,6 +10,12 @@
 #include <QTimer>
 #include <QMap>
 #include "selfdrive/ui/qt/screenrecorder/screenrecorder.h"
+#include "selfdrive/ui/qt/route_map.h"
+
+// Record button (RECORDER_SIZE, screenrecorder.h): its top kept where the
+// 190 px button had it, so the route map below it gains the 50 px.
+constexpr int RECORDER_TOP_REF = 190;
+constexpr int RECORDER_GAP = 19;
 
 // Right-hand onroad column, bottom up: turn-info box (carrot's spot), the
 // thermal strip above it, the brake / ACC / auto-hold / LKAS status block
@@ -162,6 +168,9 @@ protected:
   // Where the 페달 강도 tile was last drawn, and when, for hitPedalTile.
   QRect pedal_tile_rect_;
   QRect pedal_signal_tile_rect_;
+  // Whole-route overview map (Community ShowRouteMap), drawn by drawRouteMap.
+  RouteMapView route_map_;
+  void drawRouteMap(QPainter &p);
   double pedal_tile_drawn_t_ = 0;
   bool pedal_profile_refresh_ = false;
   // Where the 자동 출발 tile was last drawn, and the toggle it shows.

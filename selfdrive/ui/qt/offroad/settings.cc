@@ -854,6 +854,12 @@ CommunityPanel::CommunityPanel(QWidget* parent) : QWidget(parent) {
                                           "../assets/offroad/icon_shell.png",
                                           this));
 
+  toggles.append(new ParamControl("ShowRouteMap",
+                                          "전체 경로 지도 표시",
+                                          "카카오 네비 안내 중 신호등·온도 패널 위에 전체 경로와 지금까지 간 위치를 지도로 보여줍니다. TmapNda의 '경로선 콤마 표시'를 켜야 경로가 들어옵니다.",
+                                          "../assets/offroad/icon_shell.png",
+                                          this));
+
   toggles.append(new ParamControl("AutoShutdown",
                                           "Enable auto shutdown",
                                           "Automatically power off the EON 180 seconds after external power is disconnected and driving has stopped.",

@@ -2096,6 +2096,14 @@ struct RoadLimitSpeed {
     routeLon @27 :List(Float64);
     turnLat @28 :Float64;
     turnLon @29 :Float64;
+    # Whole-route overview map (selfdrive/route_map.py, Community ShowRouteMap,
+    # 2026-12-02): miniMapValid says a route is held and placed; the route itself
+    # is in /dev/shm/route_map.bin, re-read by the UI when routeMapVersion
+    # changes. routeMapProgress is metres along that (thinned) route, of
+    # routeMapLength; carLat/carLon/carHeading are the point there.
+    routeMapVersion @30 :UInt32;
+    routeMapLength @31 :Float32;
+    routeMapProgress @32 :Float32;
 
     struct RestArea {
       image @0 :Text;

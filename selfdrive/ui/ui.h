@@ -145,6 +145,8 @@ public:
   // Community toggle (ShowSteerGauges): the HUD's steering bar and model
   // confidence gauge beside the wheel.
   bool show_steer_gauges = true;
+  // Community toggle (ShowRouteMap): the whole-route overview map.
+  bool show_route_map = true;
   std::string lat_control;
 
 signals:

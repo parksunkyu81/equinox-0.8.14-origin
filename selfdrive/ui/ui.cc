@@ -210,6 +210,7 @@ void ui_update_params(UIState *s) {
   s->scene.is_metric = params.getBool("IsMetric");
   s->show_debug = params.getBool("ShowDebugUI");
   s->show_steer_gauges = params.getBool("ShowSteerGauges");
+  s->show_route_map = params.getBool("ShowRouteMap");
   s->lat_control = std::string(Params().get("LateralControl"));
 
 }

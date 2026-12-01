@@ -67,6 +67,7 @@ def manager_init() -> None:
     ("ActiveStopAccelBoost", "0"),
     ("StandstillAutoLaunch", "0"),
     ("ShowSteerGauges", "1"),
+    ("ShowRouteMap", "1"),
     ("AutoShutdown", "1"),
     ("E2ELong", "0"),
 

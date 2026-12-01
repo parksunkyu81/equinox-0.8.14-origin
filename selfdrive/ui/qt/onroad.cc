@@ -213,10 +213,11 @@ void OnroadWindow::placeRecorder() {
   if (recorder == nullptr || nvg == nullptr) return;
   const QRect tile = nvg->pedalSignalTileRect();
   if (tile.isEmpty()) return;
-  constexpr int GAP = 19;
   constexpr int EDGE = 10;
   const int bx = nvg->width() - EDGE - recorder->width();
-  const int by = std::max(EDGE, tile.top() - GAP - recorder->height());
+  // The top stays where the 190 px button had it (RECORDER_TOP_REF), so the
+  // smaller button frees the space below it for the route map (2026-12-02).
+  const int by = std::max(EDGE, tile.top() - RECORDER_GAP - RECORDER_TOP_REF);
   const QPoint target = nvg->mapTo(this, QPoint(bx, by));
   if (recorder->pos() != target || recorder->isHidden()) {
     recorder->move(target);
@@ -1243,6 +1244,7 @@ void NvgWindow::drawHud(QPainter &p) {
 
   drawBottomIcons(p);
   paint_profile::mark(paint_profile::BOTTOM_ICONS);
+  drawRouteMap(p);
 }
 
 // Shared green -> amber -> red scale for the on-screen gauges. t = 0 is
@@ -3810,6 +3812,25 @@ void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom) {
     p.drawEllipse(QPointF(x + w / 2 + (i - 1) * 82, y + h / 2), r, r);
   }
   p.restore();
+}
+
+// Whole-route overview map (Community ShowRouteMap, 2026-12-02): as wide as the
+// thermal strip and the traffic light together (x 1211..1859 on the 1880 px
+// HUD), from RECORDER_GAP under the record button down to 12 px over the strip
+// (y 276..602). Placed off the 페달 신호 tile like the record button, so the
+// two can never overlap.
+void NvgWindow::drawRouteMap(QPainter &p) {
+  if (!uiState()->show_route_map || pedal_signal_tile_rect_.isEmpty()) return;
+  const SubMaster &sm = *(uiState()->sm);
+  if (!ndaFresh(sm)) return;
+  constexpr int RIGHT_MARGIN = 21, TRAFFIC_LIGHT_W = 264, TRAFFIC_LIGHT_GAP = 12, STRIP_GAP = 12;
+  const RightColumnLayout rc = rightColumnLayout(width(), height());
+  const int right = width() - RIGHT_MARGIN;
+  const int left = right - TRAFFIC_LIGHT_W - TRAFFIC_LIGHT_GAP - THERMAL_W;
+  const int rec_top = std::max(10, pedal_signal_tile_rect_.top() - RECORDER_GAP - RECORDER_TOP_REF);
+  const int top = rec_top + RECORDER_SIZE + RECORDER_GAP;
+  const int bottom = rc.thermal_top - STRIP_GAP;
+  route_map_.draw(p, QRect(left, top, right - left, bottom - top), sm["roadLimitSpeed"].getRoadLimitSpeed());
 }
 
 void NvgWindow::drawThermal(QPainter &p) {
