@@ -72,7 +72,9 @@ QRect cachedTextRect(QHash<QString, QRect> &rects, const QString &text, Measure 
 // 0 red = the car will not move over by itself (off, or under the Community
 // "차선변경 자동 시작 속도" LaneChangeLowSpeed, where only a wheel nudge
 // starts it), 1 orange = 자동 대기 (it will start on its own), 2 orange = moving
-// over now, told apart by a faster blink. laneChangeStage (by drawTurnSignals) picks the stage.
+// over now, told apart by a faster blink. Near an ATC turn point the same
+// colours mean 회전 대기 (1) and 회전 중 (2), red 직접 회전 under 10 km/h.
+// laneChangeStage (by drawTurnSignals) picks the stage.
 static int laneChangeStage(const SubMaster &sm, QString *label);
 static QColor laneChangeStageColor(int stage) {
   switch (stage) {
@@ -175,7 +177,7 @@ void OnroadWindow::updateState(const UIState &s) {
     int stage = 0;
     if (side != 0) {
       // The three lane-change stages, one plain colour each (2026-11-28, on
-      // request; see laneChangeStageColor), blue blinking faster. Hazards
+      // request; see laneChangeStageColor), stage 2 blinking faster. Hazards
       // always read orange.
       stage = (side == 3) ? 1 : laneChangeStage(*s.sm, nullptr);
       const double period = stage == 2 ? 460.0 : 800.0;
@@ -3504,11 +3506,51 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
     lane_change_low_speed_kph = (kph == 40 || kph == 50 || kph == 60) ? kph : 30;
   }
 
+  // The blinker as a turn signal (2026-12-02, on request). Within
+  // ATC_TURN_NO_LANE_CHANGE_M (100 m, desire_helper.py) of an ATC turn point,
+  // a blinker on the turn's side never starts a lane change: it waits for the
+  // turn, which then steers on its own. The lane-change stages read backwards
+  // there (12-01 drives: orange 자동 대기 while no change could start, red
+  // while the car was turning), so the turn gets its own: 회전 대기 (orange),
+  // 회전 중 (orange, fast), and under 10 km/h, where the EPS does not steer,
+  // 직접 회전 (red). 회전 중 follows the planner's turn desire, which also
+  // covers a blinker-only turn; the desire is re-pulsed (desire_helper.py
+  // TURN_REPULSE_GAP_FRAMES, 100 ms gaps), so it is held TURN_DESIRE_HOLD_MS.
+  static double turn_desire_t = -1e9;
+  constexpr double TURN_DESIRE_HOLD_MS = 600.;
+  const bool engaged = uiState()->status == STATUS_ENGAGED;
+  const auto desire = lp.getDesire();
+  const double now_ms = millis_since_boot();
+  if (engaged && (desire == cereal::LateralPlan::Desire::TURN_LEFT ||
+                  desire == cereal::LateralPlan::Desire::TURN_RIGHT)) {
+    turn_desire_t = now_ms;
+  }
+  const bool turning = engaged && now_ms - turn_desire_t <= TURN_DESIRE_HOLD_MS;
+  bool turn_wait = false;
+  if (engaged && !turning && !changing && ndaFresh(sm)) {
+    const bool left_on = car_state.getLeftBlinker();
+    const float dist = sm["roadLimitSpeed"].getRoadLimitSpeed().getXDistToTurn();
+    turn_wait = ((left_on && (atc == "atc left" || atc == "turn left")) ||
+                 (!left_on && (atc == "atc right" || atc == "turn right"))) &&
+                dist > 0.f && dist <= 100.f;
+  }
+
   QString text;
   int stage = 0;
   if (changing) {
     stage = 2;
     text = "차선변경 중";
+  } else if (turning || turn_wait) {
+    // LKAS drops under 10 km/h and comes back above 12 (eps-fault hysteresis).
+    static bool turn_slow = false;
+    if (car_state.getVEgo() < 10 / 3.6f) turn_slow = true;
+    else if (car_state.getVEgo() > 12 / 3.6f) turn_slow = false;
+    if (turn_slow) {
+      text = "직접 회전";
+    } else {
+      stage = turning ? 2 : 1;
+      text = turning ? "회전 중" : "회전 대기";
+    }
   } else if (armed) {
     const bool fast = car_state.getVEgo() >= lane_change_low_speed_kph / 3.6f;
     const bool auto_start = atc_lane ? car_state.getVEgo() >= 15 / 3.6f
