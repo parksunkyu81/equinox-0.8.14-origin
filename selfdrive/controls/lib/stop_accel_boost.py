@@ -205,6 +205,18 @@ MODEL_GO_CLOSING_VREL_MS = -0.30
 PLAN_GATE_SPEED_MS = 0.30
 PLAN_GATE_HOLD_S = 0.20
 PLAN_GATE_WINDOW_S = 1.0
+# LEAD CONFIDENCE: no standstill launch (nor model latch) unless the model's
+# lead0 prob has stayed >= LEAD_CONF_MIN_PROB for LEAD_CONF_HOLD_S. It also
+# ends a standstill launch that is still below 1 km/h when the prob drops.
+# 2026-11-28 06-26-55 seg 10 (lead stopped, fast traffic in the right lane):
+# the lead's prob fell to 0.73-0.86, its gap wobbled 4.2-10.9 m and its speed
+# read 0.4-0.8 m/s, the plan v(2 s) sat at 0.3-0.5 with spikes to 3.5. GO, the
+# plan gate and the speed checks all passed on that noise: six pedal pulses
+# in 21 s, then the car rolled at 1.7 km/h and the driver braked. Those six
+# had a 1 s minimum prob of 0.73-0.80; all 41 good standstill launches of
+# 11-28 and 12-01 had 0.94-1.00.
+LEAD_CONF_MIN_PROB = 0.90
+LEAD_CONF_HOLD_S = 1.0
 # GUARD: the whole floor (base, hill and lead-matching) fades to zero as the
 # gap falls to FOLLOW_GUARD_GAP_M + FOLLOW_GUARD_TR_S * v (5.3 m at 10 km/h),
 # over FOLLOW_GUARD_SPAN_M. A lead that keeps pulling away keeps the full
@@ -500,6 +512,8 @@ class StopAccelBoostLatch:
     self.plan_gate_elapsed = 0.0
     self.plan_gate_since_ok = float('inf')
     self.plan_gate_ok = False
+    self.lead_conf_elapsed = 0.0
+    self.lead_confident = False
     self.cap_vrel = 0.0
     self.cap_lift = 0.0
     self.accel_cap = LAUNCH_ACCEL_CAP
@@ -522,13 +536,20 @@ class StopAccelBoostLatch:
   def update(self, system_ready, launch_detected, v_ego, brake_pressed=False,
              gas_pressed=False, lead_speed=0.0, lead_relative_speed=0.0,
              lead_distance=0.0, standstill_launch_enabled=False, lead_accel=0.0,
-             model_plan_speed=float('nan')):
+             model_plan_speed=float('nan'), lead_prob=1.0):
     v_ego = float(v_ego)
     lead_speed = float(lead_speed)
     lead_relative_speed = float(lead_relative_speed)
     lead_distance = float(lead_distance)
 
     lead_valid = lead_distance > 0.0
+    # LEAD CONFIDENCE (see LEAD_CONF_*); a missing prob (nan) is not confident.
+    lead_prob = float(lead_prob)
+    if math.isfinite(lead_prob) and lead_prob >= LEAD_CONF_MIN_PROB:
+      self.lead_conf_elapsed = min(LEAD_CONF_HOLD_S, self.lead_conf_elapsed + self.dt)
+    else:
+      self.lead_conf_elapsed = 0.0
+    self.lead_confident = self.lead_conf_elapsed >= LEAD_CONF_HOLD_S - 1e-9
     # MODEL CONFIRM (see MODEL_GO_*): standstill only, toggle on, a lead far
     # enough ahead and not closing, the model's plan wanting to go for a while.
     plan_speed = float(model_plan_speed)
@@ -539,7 +560,7 @@ class StopAccelBoostLatch:
     else:
       self.model_go_elapsed = 0.0
     self.model_go = bool(
-      self.model_go_elapsed >= MODEL_GO_HOLD_S and lead_valid and
+      self.model_go_elapsed >= MODEL_GO_HOLD_S and lead_valid and self.lead_confident and
       lead_distance >= LAUNCH_GO_MIN_GAP_M and
       lead_relative_speed > MODEL_GO_CLOSING_VREL_MS)
     # PLAN GATE (see PLAN_GATE_*): a missing plan counts as "not wanting to go".
@@ -669,7 +690,7 @@ class StopAccelBoostLatch:
        self.standstill_launch) and
       not gas_pressed and not brake_pressed and
       v_ego < STOP_ACCEL_BOOST_MIN_SPEED_MS and
-      lead_valid and
+      lead_valid and self.lead_confident and
       lead_distance >= STANDSTILL_LAUNCH_MIN_LEAD_DISTANCE_M and
       lead_speed >= STANDSTILL_LAUNCH_MIN_LEAD_SPEED_MS and
       lead_relative_speed >= STANDSTILL_LAUNCH_MIN_VREL_MS)

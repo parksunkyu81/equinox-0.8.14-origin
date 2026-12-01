@@ -479,6 +479,7 @@ class Controls:
         # modelV2 changes at 20 Hz; what the launch latch reads from it is
         # worked out once per model frame, not on every 100 Hz control frame.
         self._launch_lead_accel = 0.0
+        self._launch_lead_prob = 0.0
         self._model_go_plan_speed = float('nan')
         self.curv_speed = 0.0
         self.v_cruise_kph_limit = 0
@@ -2085,7 +2086,10 @@ class Controls:
                                        if len(model_leads) and model_leads[0].prob > 0.5 and
                                        len(model_leads[0].a) else 0.0)
             self._model_go_plan_speed = self._model_plan_speed(MODEL_GO_PLAN_T_S)
+            # Lead confidence for the standstill launch (stop_accel_boost LEAD_CONF_*).
+            self._launch_lead_prob = (float(model_leads[0].prob) if len(model_leads) else 0.0)
         launch_lead_accel = self._launch_lead_accel
+        launch_lead_prob = self._launch_lead_prob if self.sm.valid['modelV2'] else 0.0
         # nan while modelV2 is invalid, as _model_plan_speed itself returns.
         model_go_plan_speed = self._model_go_plan_speed if self.sm.valid['modelV2'] else float('nan')
         self.stop_accel_boost_active = self.stop_accel_boost_latch.update(
@@ -2099,7 +2103,8 @@ class Controls:
           lead_distance=dynamic_follow.leadDistance if dynamic_follow_valid else 0.0,
           standstill_launch_enabled=self.standstill_auto_launch,
           lead_accel=launch_lead_accel,
-          model_plan_speed=model_go_plan_speed)
+          model_plan_speed=model_go_plan_speed,
+          lead_prob=launch_lead_prob)
         self.standstill_launch_active = bool(
           self.stop_accel_boost_active and self.stop_accel_boost_latch.standstill_launch)
 
