@@ -28,11 +28,11 @@ const char *MAP_BIN = "/data/media/0/minimap/minimap_kr.bin";
 constexpr double TILE = 0.01;            // degrees, as in build_minimap_db.py
 constexpr double M_PER_DEG = 111320.0;   // as selfdrive/route_map.py
 constexpr int MAX_TILES = 2500;          // a longer route draws without the map
-constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 104;   // the bottom strip holds the bar
+constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 114;   // the bottom strip holds the bar
 // Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
-// what drawTileText fits), the bar scaled with them (10 px had gone with 24).
-constexpr int STRIP_H = 94;
-constexpr int STRIP_FONT = 49, BAR_H = 20, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
+// what drawTileText fits), over a 30 px bar (on request).
+constexpr int STRIP_H = 104;
+constexpr int STRIP_FONT = 49, BAR_H = 30, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
 constexpr float RETINT_PX = 3.f;         // re-tint the driven part after this much growth
 constexpr int RADIUS = 18;
 
