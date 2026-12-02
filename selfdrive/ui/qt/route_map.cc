@@ -2,6 +2,8 @@
 
 #include <QFile>
 #include <QFont>
+#include <QFontMetricsF>
+#include <QPainterPath>
 #include <QPolygonF>
 #include <QVector>
 #include <zlib.h>
@@ -14,6 +16,8 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <map>
+#include <set>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -25,6 +29,8 @@ namespace {
 const char *ROUTE_FILE = "/dev/shm/route_map.bin";
 const char *MAP_IDX = "/data/media/0/minimap/minimap_kr.idx";
 const char *MAP_BIN = "/data/media/0/minimap/minimap_kr.bin";
+// OSM place names (city .. neighbourhood), copied there once like the tiles.
+const char *PLACES_FILE = "/data/media/0/minimap/places_kr.bin";
 constexpr double TILE = 0.01;            // degrees, as in build_minimap_db.py
 constexpr double M_PER_DEG = 111320.0;   // as selfdrive/route_map.py
 constexpr int MAX_TILES = 2500;          // a longer route draws without the map
@@ -138,10 +144,16 @@ struct RouteMapView::State {
   View view;
   QSize layer_size;
   uint32_t layer_version = 0;
+  uint32_t layer_serial = 0;   // one per build: a new route, box size or destination name
   std::atomic<bool> busy{false};
   // GUI-only.
   uint32_t wanted_version = 0;
   QSize wanted_size;
+  QString wanted_goal;
+  // Destination name, as TmapNda sends it (see goal_name()).
+  uint32_t goal_version = 0;
+  QString goal, goal_seen;
+  double goal_seen_ms = 0.;
   double attempt_ms = -1e12;
   std::vector<QPointF> route_xy;   // copies of route.xy / cum for the paint
   std::vector<float> route_cum;
@@ -149,12 +161,21 @@ struct RouteMapView::State {
   float composite_s = -1e9f;
   QString composite_km;
   QImage mask;               // the rounded box, alpha only
-  uint32_t composite_version = 0;
+  uint32_t composite_serial = 0;
 };
 
 namespace {
 
-void render_background(QPainter &p, const RouteData &r, const View &v, const QSize &size) {
+// A named road piece, box-local pixels (class 0 motorway .. 4 tertiary).
+struct NamedRoad {
+  int cls;
+  QString name;
+  QPolygonF poly;
+  QRectF box;
+};
+
+void render_background(QPainter &p, const RouteData &r, const View &v, const QSize &size,
+                       std::vector<NamedRoad> &named) {
   // The box's extent in degrees, then the tiles under it.
   const double half_w = size.width() / 2.0 / v.scale, half_h = size.height() / 2.0 / v.scale;
   const double lon_a = r.lon0 + (v.cx - half_w) / r.kx, lon_b = r.lon0 + (v.cx + half_w) / r.kx;
@@ -205,15 +226,26 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
       memcpy(&nlen, &rb[0], 4);
       memcpy(&nroads, &rb[4], 4);
       size_t pos = 8 + (size_t)nlen;
+      if (pos > rb.size()) continue;
+      const QList<QByteArray> names = QByteArray::fromRawData((const char *)&rb[8], (int)nlen).split('\n');
       for (uint32_t i = 0; i < nroads && pos + 3 <= rb.size(); i++) {
         const int cls = std::min<int>(rb[pos], 6);
+        uint16_t name_i;
+        memcpy(&name_i, &rb[pos + 1], 2);
         pos += 3;
         if (!read_pts(rb, pos, tx, ty, pts)) break;
-        if (cls > max_cls) continue;
+        const bool has_name = cls <= 4 && name_i < names.size() && !names[name_i].isEmpty() && pts.size() > 1;
+        if (cls > max_cls && !has_name) continue;
         QPolygonF poly;
         poly.reserve((int)pts.size());
         for (const auto &ll : pts) poly << to_px(ll);
-        roads[cls].push_back(std::move(poly));
+        if (has_name) {
+          const QRectF extent = poly.boundingRect().adjusted(-3, -3, 3, 3);
+          if (extent.intersects(QRectF(0, 0, size.width(), size.height()))) {
+            named.push_back({cls, QString::fromUtf8(names[name_i]), poly, extent});
+          }
+        }
+        if (cls <= max_cls) roads[cls].push_back(std::move(poly));
       }
     }
     if (buildings && inflate_blob(raw.data() + rl, bl, bb) && bb.size() >= 4) {
@@ -237,7 +269,294 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
   }
 }
 
-void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size) {
+// ---- Names on the map (2026-12-02, on request: a bare map did not say where it
+// was). Start / destination tags, the roads the route runs on (amber) and the
+// places around it (white), all in the layer: they are laid out once per route
+// (and when the destination's name arrives), never per paint.
+
+struct Place {
+  int rank;        // 0 city, 1 borough, 2 town, 3 suburb, 4 quarter, 5 village, 6 neighbourhood
+  QString name;
+  QPointF m;       // metres in the route's frame
+};
+
+std::vector<Place> load_places(const RouteData &r, const QRectF &area) {
+  std::vector<Place> out;
+  QFile file(PLACES_FILE);
+  if (!file.open(QIODevice::ReadOnly)) return out;
+  const QByteArray b = file.readAll();
+  if (b.size() < 8 || memcmp(b.constData(), "PLC1", 4) != 0) return out;
+  uint32_t n;
+  memcpy(&n, b.constData() + 4, 4);
+  int pos = 8;
+  for (uint32_t i = 0; i < n && pos + 10 <= b.size(); i++) {
+    float lon, lat;
+    memcpy(&lon, b.constData() + pos, 4);
+    memcpy(&lat, b.constData() + pos + 4, 4);
+    const int rank = (uint8_t)b[pos + 8], len = (uint8_t)b[pos + 9];
+    pos += 10;
+    if (pos + len > b.size()) break;
+    const QPointF m((lon - r.lon0) * r.kx, (lat - r.lat0) * M_PER_DEG);
+    if (area.contains(m)) out.push_back({rank, QString::fromUtf8(b.constData() + pos, len), m});
+    pos += len;
+  }
+  return out;
+}
+
+// The nearest town / quarter / village to a point, within 5 km.
+QString nearest_place(const std::vector<Place> &places, const QPointF &m) {
+  double best = 5000.;
+  QString name;
+  for (const auto &pl : places) {
+    const double d = std::hypot(pl.m.x() - m.x(), pl.m.y() - m.y());
+    if (pl.rank >= 2 && d < best) {
+      best = d;
+      name = pl.name;
+    }
+  }
+  return name;
+}
+
+double dist_to_polyline(const QPointF &q, const QPolygonF &poly) {
+  double best = 1e9;
+  for (int i = 0; i + 1 < poly.size(); i++) {
+    const QPointF a = poly[i], d = poly[i + 1] - a;
+    const double l2 = std::max(d.x() * d.x() + d.y() * d.y(), 1e-9);
+    const double t = std::clamp(((q.x() - a.x()) * d.x() + (q.y() - a.y()) * d.y()) / l2, 0., 1.);
+    best = std::min(best, std::hypot(a.x() + t * d.x() - q.x(), a.y() + t * d.y() - q.y()));
+  }
+  return best;
+}
+
+QFont label_font(int px) {
+  QFont f("Open Sans");
+  f.setPixelSize(px);
+  f.setStyleName("Bold");
+  return f;
+}
+
+class Labels {
+public:
+  Labels(QPainter &painter, const QSize &size, const QPolygonF &line) : p(painter), w(size.width()), h(size.height()) {
+    for (int i = 0; i + 1 < line.size(); i++) {
+      const QPointF d = line[i + 1] - line[i];
+      const int n = std::max(1, (int)(std::hypot(d.x(), d.y()) / 4.));
+      for (int k = 0; k < n; k++) samples.push_back(line[i] + d * ((double)k / n));
+    }
+    samples.push_back(line.last());
+    for (const QPointF &q : {line.first(), line.last()}) taken.push_back(QRectF(q.x() - 13, q.y() - 13, 26, 26));
+  }
+
+  // Inside the map part of the box, off the route (the car arrow is 14 px
+  // either side of it) and off every other label.
+  bool free(const QRectF &b, double pad) const {
+    if (b.left() < 8 || b.top() < 8 || b.right() > w - 8 || b.bottom() > h - STRIP_H - 4) return false;
+    const QRectF grown = b.adjusted(-pad, -pad, pad, pad);
+    for (const auto &t : taken) {
+      if (grown.intersects(t)) return false;
+    }
+    const QRectF band = b.adjusted(-10, -10, 10, 10);
+    for (const auto &q : samples) {
+      if (band.contains(q)) return false;
+    }
+    return true;
+  }
+
+  void tag(const QPointF &pt, const QString &kind, const QString &name, const QColor &color) {
+    const QFont fk = label_font(24), fn = label_font(32);
+    const QFontMetricsF mk(fk), mn(fn);
+    const QString shown = mn.elidedText(name, Qt::ElideRight, TAG_NAME_W);
+    const double w1 = mk.horizontalAdvance(kind) + 20;
+    const double w2 = shown.isEmpty() ? 0. : mn.horizontalAdvance(shown) + 22;
+    const QSizeF size(w1 + w2, 46);
+    // The free spot nearest the point; none within 220 px: no tag.
+    double best = 220.;
+    QRectF spot;
+    QPointF near;
+    for (int x = 9; x + size.width() <= w - 9; x += 6) {
+      for (int y = 9; y + size.height() <= h - STRIP_H - 4; y += 6) {
+        const QPointF q(std::clamp(pt.x(), (double)x, x + size.width()), std::clamp(pt.y(), (double)y, y + size.height()));
+        const double d = std::hypot(q.x() - pt.x(), q.y() - pt.y());
+        if (d >= best) continue;
+        const QRectF b(QPointF(x, y), size);
+        if (!free(b, 2)) continue;
+        best = d;
+        spot = b;
+        near = q;
+      }
+    }
+    if (spot.isNull()) return;
+    taken.push_back(spot);
+    p.setBrush(Qt::NoBrush);
+    if (best > 34.) {
+      p.setPen(QPen(color, 3));
+      p.drawLine(near, pt);
+    }
+    p.setPen(QPen(color, 3));
+    p.setBrush(QColor(12, 15, 20, 235));
+    p.drawRoundedRect(spot, 12, 12);
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    const QRectF head(spot.left(), spot.top(), w1, spot.height());
+    p.drawRoundedRect(head, 12, 12);
+    p.setPen(Qt::white);
+    p.setFont(fk);
+    p.drawText(head, Qt::AlignCenter, kind);
+    if (w2 > 0.) {
+      p.setFont(fn);
+      p.drawText(QRectF(head.right(), spot.top(), w2, spot.height()), Qt::AlignCenter, shown);
+    }
+  }
+
+  // Up to three of the roads the route runs on, the longest first.
+  void roads(const std::vector<NamedRoad> &named) {
+    std::vector<QString> hit(samples.size());
+    std::map<QString, int> count;
+    for (size_t i = 0; i < samples.size(); i++) {
+      double best = 2.2;
+      int best_cls = 9;
+      for (const auto &nr : named) {
+        if (!nr.box.contains(samples[i])) continue;
+        const double d = dist_to_polyline(samples[i], nr.poly);
+        // within a pixel the bigger road wins
+        if (d < 2.2 && (std::lround(d) < std::lround(best) || (std::lround(d) == std::lround(best) && nr.cls < best_cls))) {
+          best = d;
+          best_cls = nr.cls;
+          hit[i] = nr.name;
+        }
+      }
+      if (!hit[i].isEmpty()) count[hit[i]]++;
+    }
+    std::vector<std::pair<int, QString>> order;
+    for (const auto &c : count) order.emplace_back(c.second, c.first);
+    std::sort(order.begin(), order.end(), [](const std::pair<int, QString> &a, const std::pair<int, QString> &b) { return a.first > b.first; });
+    const QFont f = label_font(26);
+    const QFontMetricsF fm(f);
+    int used = 0;
+    for (const auto &o : order) {
+      if (used >= 3 || o.first < 14) break;   // 14 samples: 56 px of the route
+      std::vector<int> at;
+      for (size_t i = 0; i < hit.size(); i++) {
+        if (hit[i] == o.second) at.push_back((int)i);
+      }
+      const int mid = at[at.size() / 2];
+      std::sort(at.begin(), at.end(), [mid](int a, int b) { return std::abs(a - mid) < std::abs(b - mid); });
+      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 34;
+      const QPointF shift[4] = {{-lw / 2, 16}, {-lw / 2, -16 - lh}, {18, -lh / 2}, {-lw - 18, -lh / 2}};
+      bool done = false;
+      for (int i : at) {
+        for (const auto &sh : shift) {
+          const QRectF b(samples[i] + sh, QSizeF(lw, lh));
+          if (!free(b, 4)) continue;
+          text(b, o.second, f, QColor(255, 214, 120));
+          done = true;
+          used++;
+          break;
+        }
+        if (done) break;
+      }
+    }
+  }
+
+  // Up to six places within 90 px of the route, the bigger first.
+  void places(const std::vector<Place> &all, const View &v, std::set<QString> seen) {
+    struct Cand { int rank; double d; QString name; QPointF q; };
+    std::vector<Cand> cands;
+    for (const auto &pl : all) {
+      const QPointF q = v.m2px(pl.m);
+      double d = 90.;
+      for (const auto &s : samples) d = std::min(d, std::hypot(s.x() - q.x(), s.y() - q.y()));
+      if (d < 90.) cands.push_back({pl.rank, d, pl.name, q});
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.rank != b.rank ? a.rank < b.rank : a.d < b.d; });
+    std::vector<QPointF> shown;
+    for (const auto &c : cands) {
+      if (shown.size() >= 6) break;
+      if (seen.count(c.name)) continue;
+      if (std::any_of(shown.begin(), shown.end(), [&](const QPointF &u) { return std::hypot(u.x() - c.q.x(), u.y() - c.q.y()) < 85.; })) continue;
+      const QFont f = label_font(c.rank <= 1 ? 30 : 26);
+      const double lw = QFontMetricsF(f).horizontalAdvance(c.name) + 2, lh = 36;
+      const QPointF shift[5] = {{0, 0}, {0, -22}, {0, 22}, {-40, 0}, {40, 0}};
+      for (const auto &sh : shift) {
+        const QRectF b(c.q + sh - QPointF(lw / 2, lh / 2), QSizeF(lw, lh));
+        if (!free(b, 8)) continue;
+        text(b, c.name, f, QColor(235, 240, 246));
+        shown.push_back(c.q);
+        seen.insert(c.name);
+        break;
+      }
+    }
+  }
+
+private:
+  static constexpr double TAG_NAME_W = 300.;
+
+  // Text with a dark outline, centred in b, which is then taken.
+  void text(const QRectF &b, const QString &t, const QFont &f, const QColor &color) {
+    taken.push_back(b);
+    const QFontMetricsF fm(f);
+    QPainterPath path;
+    path.addText(QPointF(b.center().x() - fm.horizontalAdvance(t) / 2, b.center().y() + (fm.ascent() - fm.descent()) / 2), f, t);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(12, 15, 20), 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPath(path);
+    p.setPen(Qt::NoPen);
+    p.setBrush(color);
+    p.drawPath(path);
+  }
+
+  QPainter &p;
+  const int w, h;
+  std::vector<QPointF> samples;   // the route every 4 px
+  std::vector<QRectF> taken;
+};
+
+void draw_labels(QPainter &p, const RouteData &r, const View &v, const QSize &size, const QPolygonF &line,
+                 const std::vector<NamedRoad> &named, const QString &goal) {
+  // The box's area plus 5 km for the places nearest its ends.
+  const double half_w = size.width() / v.scale + 5000., half_h = size.height() / v.scale + 5000.;
+  const std::vector<Place> pl = load_places(r, QRectF(v.cx - half_w, v.cy - half_h, 2 * half_w, 2 * half_h));
+  const QString from = nearest_place(pl, r.xy.front()), to = nearest_place(pl, r.xy.back());
+  Labels labels(p, size, line);
+  labels.tag(line.last(), QString::fromUtf8("도착"), goal.isEmpty() ? to : goal, QColor(230, 60, 60));
+  labels.tag(line.first(), QString::fromUtf8("출발"), from, QColor(0, 150, 70));
+  labels.roads(named);
+  labels.places(pl, v, {from, to});
+}
+
+// The destination's name from TmapNda. It comes in tbtMainText, where TmapNda
+// puts it first during a Kakao guidance, but the same field carries its own
+// words without one and a turn's name while it does not know the destination.
+// So: only while a destination distance that fits this route is sent, never
+// TmapNda's own words, and only once the same text has stood for 3 s. A later
+// name replaces it: TmapNda keeps the destination's name once it has it, so a
+// wrong one can only come first.
+void update_goal(RouteMapView::State &st, uint32_t version, const cereal::RoadLimitSpeed::Reader &nda, double now_ms) {
+  static const std::set<QString> OWN_WORDS = {
+    QString::fromUtf8("안심주행"), QString::fromUtf8("단속구간"), QString::fromUtf8("방지턱"),
+    QString::fromUtf8("스쿨존"), QString::fromUtf8("주의구간"), QString::fromUtf8("카카오안내"),
+    QString::fromUtf8("목적지")};
+  if (version != st.goal_version) {
+    st.goal_version = version;
+    st.goal_seen.clear();
+    st.goal.clear();
+  }
+  const float dist = nda.getGoPosDist();
+  const QString text = QString::fromUtf8(nda.getTbtMainText().cStr()).trimmed();
+  if (dist <= 0.f || nda.getGoPosTime() <= 0 || dist > nda.getRouteMapLength() * 1.02f + 500.f ||
+      text.isEmpty() || OWN_WORDS.count(text)) {
+    st.goal_seen.clear();
+    return;
+  }
+  if (text != st.goal_seen) {
+    st.goal_seen = text;
+    st.goal_seen_ms = now_ms;
+  } else if (text != st.goal && now_ms - st.goal_seen_ms >= 3000.) {
+    st.goal = text;
+  }
+}
+
+void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size, QString goal) {
   RouteData r;
   if (!load_route(r)) {
     st->busy = false;
@@ -262,7 +581,8 @@ void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size) {
   {
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
-    render_background(p, r, v, size);
+    std::vector<NamedRoad> named;
+    render_background(p, r, v, size, named);
     QPolygonF line;
     line.reserve((int)r.xy.size());
     for (const auto &q : r.xy) line << v.m2px(q);
@@ -271,6 +591,7 @@ void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size) {
     p.drawPolyline(line);
     p.setPen(QPen(ROUTE_AHEAD, 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawPolyline(line);
+    draw_labels(p, r, v, size, line, named, goal);
     // destination (the start dot goes over the driven part, see draw())
     const QPointF e = line.last();
     p.setPen(QPen(Qt::white, 3));
@@ -283,6 +604,7 @@ void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size) {
   st->view = v;
   st->layer_size = size;
   st->layer_version = st->route.version;
+  st->layer_serial++;
   st->busy = false;
 }
 
@@ -323,10 +645,11 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
 
   State &st = *st_;
   const uint32_t version = nda.getRouteMapVersion();
-  // A new route or box size starts a layer build; a failed one (the file was
-  // being replaced) is retried after a second.
+  // A new route, box size or destination name starts a layer build; a failed one
+  // (the file was being replaced) is retried after a second.
   const double now_ms = millis_since_boot();
-  const bool stale = version != st.wanted_version || box.size() != st.wanted_size;
+  update_goal(st, version, nda, now_ms);
+  const bool stale = version != st.wanted_version || box.size() != st.wanted_size || st.goal != st.wanted_goal;
   uint32_t built;
   {
     std::lock_guard<std::mutex> lk(st.m);
@@ -337,22 +660,23 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     st.attempt_ms = now_ms;
     st.wanted_version = version;
     st.wanted_size = box.size();
+    st.wanted_goal = st.goal;
     st.busy = true;
-    std::thread(build_layer, st_, box.size()).detach();
+    std::thread(build_layer, st_, box.size(), st.goal).detach();
   }
 
   QImage layer;
   View v;
   std::vector<QPointF> xy;
   std::vector<float> cum;
-  uint32_t layer_version;
+  uint32_t layer_serial;
   {
     std::lock_guard<std::mutex> lk(st.m);
-    layer_version = st.layer_version;
-    if (!st.layer.isNull() && st.layer_size == box.size() && layer_version == version) {
+    layer_serial = st.layer_serial;
+    if (!st.layer.isNull() && st.layer_size == box.size() && st.layer_version == version) {
       layer = st.layer;
       v = st.view;
-      if (st.composite_version != layer_version || st.composite.isNull()) {
+      if (st.composite_serial != layer_serial || st.composite.isNull()) {
         xy = st.route.xy;
         cum = st.route.cum;
       }
@@ -372,7 +696,7 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
   const QString km = QString::asprintf("%.1f / %.1f km", s / 1000.f, total / 1000.f);
   const QString pct = QString::asprintf("%d%%", (int)std::lround(frac * 100.f));
   if (!xy.empty()) {
-    st.composite_version = layer_version;
+    st.composite_serial = layer_serial;
     st.composite = QImage();
     st.composite_s = -1e9f;
     st.route_xy = std::move(xy);
