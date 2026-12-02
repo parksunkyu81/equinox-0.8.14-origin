@@ -401,8 +401,8 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
       cp.drawPolyline(done);
       // Start dot, the destination's size, over the driven part that used to
       // cover it.
-      cp.setPen(QPen(QColor(40, 40, 40), 3));
-      cp.setBrush(Qt::white);
+      cp.setPen(QPen(Qt::white, 3));
+      cp.setBrush(QColor(0, 150, 70));
       cp.drawEllipse(v.m2px(st.route_xy.front()), 11, 11);
     }
     const int w = st.composite.width(), h = st.composite.height();
