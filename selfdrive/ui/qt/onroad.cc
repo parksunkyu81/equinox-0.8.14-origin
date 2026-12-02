@@ -1132,8 +1132,6 @@ void NvgWindow::drawHud(QPainter &p) {
   paint_profile::mark(paint_profile::SPEED);
   drawSpeedLimit(p);
   paint_profile::mark(paint_profile::SPEED_LIMIT);
-  drawThermal(p);
-  paint_profile::mark(paint_profile::THERMAL);
   drawTurnSignals(p);
   drawBlindSpot(p);
   paint_profile::mark(paint_profile::TURN_SIGNALS);
@@ -1244,6 +1242,8 @@ void NvgWindow::drawHud(QPainter &p) {
 
   drawBottomIcons(p);
   paint_profile::mark(paint_profile::BOTTOM_ICONS);
+  drawThermal(p);   // after drawBottomIcons: placed off its 페달 신호 tile
+  paint_profile::mark(paint_profile::THERMAL);
   drawRouteMap(p);
 }
 
@@ -1543,7 +1543,7 @@ static QString ndaSafetyLabel(int cam_type) {
 //   2. the brake / ACC / auto-hold / LKAS status block above it, with the
 //      confidence gauge beside its brake / auto-hold column;
 //   3. the temperature panel above that.
-// One function so drawThermal, drawBottomIcons and drawTurnInfo agree.
+// One function so drawRouteMap, drawBottomIcons and drawTurnInfo agree.
 //
 // 2026-11-24: the box is 699 wide (x 1171..1870 on the 1880 px HUD), taking
 // the 60 px the bottom row gave up when the speed panel moved left, and it
@@ -1554,16 +1554,18 @@ static QString ndaSafetyLabel(int cam_type) {
 // now: turn-info box, thermal strip, status block. The strip's height is a
 // fixed THERMAL_H rather than measured from its fonts, so this function can
 // place the block above it without drawing anything.
+//
+// 2026-12-02: the strip and the traffic light moved over the 페달 신호 tile
+// (drawThermal, on request) and the status block was already gone. thermal_top
+// is now only where the route map's bottom edge is measured from.
 RightColumnLayout rightColumnLayout(int w, int h) {
   constexpr int BOX_W = 699, BOX_H = 300;
   constexpr int INFO_CLEAR = 50 - BOTTOM_ROW_DROP;
   constexpr int GAP = 20;
-  constexpr int STATUS_PANEL_GAP = 19;
   RightColumnLayout l;
   l.turn_box = QRect(w - 10 - BOX_W, h - 10 - BOX_H - INFO_CLEAR, BOX_W, BOX_H);
   l.thermal_bottom = l.turn_box.top() - GAP;
   l.thermal_top = l.thermal_bottom - THERMAL_H;
-  l.status_bottom = l.thermal_top - STATUS_PANEL_GAP;
   return l;
 }
 
@@ -2293,9 +2295,8 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
   // two circles plus their gap still fit inside the panel's background width.
   // The split also puts the two icon tiles in the left column and the two
   // labelled text tiles in the right, so each column reads consistently.
-  // Skipped if drawThermal has not run yet (it does, earlier in paintGL) so a
-  // zero panel top can never park these at the top of the screen.
-  if (thermal_panel_top_ > 0) {
+  // All of it has since moved to the left-hand group below.
+  {
     // The tiles no longer have to fit inside the temperature panel's 213 px
     // background; they only have to keep the panel's own 21 px margin off the
     // screen edge, so the block is right-aligned to the panel rather than
@@ -2525,35 +2526,6 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       p.setPen(Qt::NoPen);
     };
 
-    // Right edge flush with the panel below, so the block keeps that panel's
-    // margin off the screen edge and grows to the left. Centred on the panel
-    // it would come within 6 px of the edge.
-    const int block_cx = thermal_panel_right_ > 0
-                         ? thermal_panel_right_ - SD - SGAP_X / 2
-                         : thermal_panel_cx_;
-    const int col_l = block_cx - (SD + SGAP_X) / 2;
-    const int col_r = block_cx + (SD + SGAP_X) / 2;
-    // Anchored from the bottom so the block always grows away from the panel.
-    // Two rows of icon/state pairs; the pedal tiles moved over to the speed
-    // panel's group, where they sit with the other pedal readings.
-    // The block now sits on top of the turn-info box with the thermal panel
-    // above it (rightColumnLayout); it used to stand on the thermal panel.
-    const int row_b = rightColumnLayout(width(), height()).status_bottom - SD / 2;
-
-    // ACC and LKAS moved to the left-hand group (2026-11-28, on request): ACC
-    // right of 조향 신호, LKAS right of 자동 출발. The traffic light moved
-    // beside the thermal strip the same day: left of it, 12 px clear, on the
-    // strip's row (88 tall against the strip's 89). On the 1880 x 1040 HUD the
-    // strip is x 1487..1859, so the light spans 1211..1475, over the left part
-    // of the turn-info box (x 1171..1870) and clear of it.
-    (void)col_l; (void)col_r; (void)row_b;
-    {
-      const RightColumnLayout rc = rightColumnLayout(width(), height());
-      // Swapped with the thermal strip (2026-11-28, on request): the light
-      // now takes the right edge, 21 px in, and the strip sits left of it
-      // (drawThermal).
-      drawTrafficLight(p, width() - 21, rc.thermal_top + (THERMAL_H + 88) / 2);
-    }
     paint_profile::sub_mark(paint_profile::BI_STATUS);
 
     // The four pedal/following readings ride above the NDA/HDA badge, at the
@@ -3793,8 +3765,8 @@ void NvgWindow::drawGpsStatus(QPainter &p) {
 
 // Traffic light: red / green as guessed from the driving model's plan
 // (selfdrive/controls/lib/traffic_light.py), nothing otherwise. Right edge at
-// `right`, bottom at `bottom`; drawBottomIcons puts it left of the thermal
-// strip, on the strip's row (2026-11-28, on request).
+// `right`, bottom at `bottom`; drawThermal puts it right of the thermal strip,
+// on the strip's row.
 void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom) {
   const int light = (*(uiState()->sm))["controlsState"].getControlsState().getTrafficState();
   if (light != 1 && light != 2) return;
@@ -3816,9 +3788,9 @@ void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom) {
 
 // Whole-route overview map (Community ShowRouteMap, 2026-12-02): as wide as the
 // thermal strip and the traffic light together (x 1211..1859 on the 1880 px
-// HUD), from RECORDER_GAP under the record button down to 12 px over the strip
-// (y 276..602). Placed off the 페달 신호 tile like the record button, so the
-// two can never overlap.
+// HUD), from RECORDER_GAP under the record button down to 12 px over the spot
+// the two had above the turn-info box (y 276..602). Placed off the 페달 신호
+// tile like the record button, so the map and the button can never overlap.
 void NvgWindow::drawRouteMap(QPainter &p) {
   if (!uiState()->show_route_map || pedal_signal_tile_rect_.isEmpty()) return;
   const SubMaster &sm = *(uiState()->sm);
@@ -3834,7 +3806,9 @@ void NvgWindow::drawRouteMap(QPainter &p) {
 }
 
 void NvgWindow::drawThermal(QPainter &p) {
+  if (pedal_signal_tile_rect_.isEmpty()) return;
   p.save();
+  p.setOpacity(1.0);
 
   const SubMaster &sm = *(uiState()->sm);
   auto deviceState = sm["deviceState"].getDeviceState();
@@ -3852,12 +3826,9 @@ void NvgWindow::drawThermal(QPainter &p) {
 
   // =========================
   // Layout: one horizontal strip of three tiles (2026-11-24, on request; it
-  // used to be a 213 x 309 column). It sits between the status block above
-  // and the turn-info box below (rightColumnLayout), right edge 21 px off the
-  // screen edge like the block. THERMAL_W x THERMAL_H is 15% over the
-  // block-wide 294 x 77 it had, so it now reaches 44 px left of the block.
+  // used to be a 213 x 309 column). Since 2026-12-02 (on request) it sits over
+  // the 페달 신호 tile, left edges aligned, with the traffic light right of it.
   // =========================
-  constexpr int RIGHT_MARGIN = 21;
   constexpr int STRIP_W = THERMAL_W;
   const int pad = 16;
   const int col_w = (STRIP_W - pad * 2) / 3;
@@ -3890,24 +3861,16 @@ void NvgWindow::drawThermal(QPainter &p) {
     lab_ink_h = QFontMetrics(p.font()).tightBoundingRect("A").height();
   }
 
-  // The strip's box is fixed (rightColumnLayout places the status block from
-  // it); the two text lines are centred in it.
-  const RightColumnLayout col = rightColumnLayout(width(), height());
-  const int total_h = col.thermal_bottom - col.thermal_top;
-  // Left of the traffic light (264 wide + 12 gap, drawBottomIcons), which
-  // took the right edge on 2026-11-28 (on request): x 1211..1583 on the
-  // 1880 px HUD, still over the turn-info box (1171..1870).
-  constexpr int TRAFFIC_LIGHT_W = 264, TRAFFIC_LIGHT_GAP = 12;
-  const int right = width() - RIGHT_MARGIN - TRAFFIC_LIGHT_W - TRAFFIC_LIGHT_GAP;
-  const int left = right - STRIP_W;
-  const int top = col.thermal_top;
+  // The two text lines are centred in the strip's fixed box. On the 1880 x
+  // 1040 HUD the tile is x 30..170, y 326..466: the strip is x 30..402 and the
+  // light 414..678, y 218..307 (RECORDER_GAP over the tile, like the record
+  // button), under the clock line and over the lane alert box (y ~520).
+  constexpr int TRAFFIC_LIGHT_W = 264, TRAFFIC_LIGHT_H = 88, TRAFFIC_LIGHT_GAP = 12;
+  const int total_h = THERMAL_H;
+  const int left = pedal_signal_tile_rect_.left();
+  const int right = left + STRIP_W;
+  const int top = pedal_signal_tile_rect_.top() - RECORDER_GAP - total_h;
   const int text_top = top + (total_h - (val_ink_h + value_label_gap + lab_ink_h)) / 2;
-
-  // Publish the panel's box: the status block takes its right edge from it
-  // (see the members' comment in onroad.h).
-  thermal_panel_top_ = top;
-  thermal_panel_cx_ = left + STRIP_W / 2;
-  thermal_panel_right_ = right;
 
   p.setPen(Qt::NoPen);
   p.setBrush(QColor(0, 0, 0, 150));
@@ -3957,6 +3920,9 @@ void NvgWindow::drawThermal(QPainter &p) {
   drawTile(2, ambStr, "AMB", QColor(r, g, 200, 220));
 
   p.restore();
+
+  drawTrafficLight(p, right + TRAFFIC_LIGHT_GAP + TRAFFIC_LIGHT_W,
+                   top + (total_h + TRAFFIC_LIGHT_H) / 2);
 }
 
 

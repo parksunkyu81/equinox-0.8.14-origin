@@ -18,14 +18,13 @@ constexpr int RECORDER_TOP_REF = 190;
 constexpr int RECORDER_GAP = 19;
 
 // Right-hand onroad column, bottom up: turn-info box (carrot's spot), the
-// thermal strip above it, the brake / ACC / auto-hold / LKAS status block
-// above that. Computed in onroad.cc.
+// thermal strip's old spot above it (the strip now sits over the 페달 신호
+// tile). Computed in onroad.cc.
 constexpr int THERMAL_W = 372;   // 338 (2 x 140 + 14, +15%) + 10% for room between readings
 constexpr int THERMAL_H = 89;    // 77 px it started at, +15%
 struct RightColumnLayout {
   QRect turn_box;
-  int status_bottom = 0;    // bottom edge of the brake / ACC / auto-hold / LKAS block
-  int thermal_top = 0;      // the thermal strip's background, top and bottom
+  int thermal_top = 0;      // the thermal strip's old spot (route map bottom), top and bottom
   int thermal_bottom = 0;
 };
 RightColumnLayout rightColumnLayout(int w, int h);
@@ -136,15 +135,7 @@ protected:
   void drawSteerGauge(QPainter &p, int cx, int cy, int w);
   void drawConfidenceGauge(QPainter &p, int cx, int top_y, int bottom_y);
 
-  // Where drawThermal put its panel this frame, so the status icons stacked
-  // above it can line up without re-deriving the panel's font-metric-driven
-  // height. drawThermal runs before drawBottomIcons in paintGL, so these are
-  // current by the time the stack is drawn.
-  int thermal_panel_top_ = 0;
-  int thermal_panel_cx_ = 0;
-  int thermal_panel_right_ = 0;
-
-  // Same idea for the speed panel: drawSpeed runs before drawBottomIcons in
+  // Where drawSpeed put the speed panel: it runs before drawBottomIcons in
   // drawHud, so what anchors off it sees its real box rather than re-deriving
   // a font-metric-driven layout. Only the right edge is read now -- the wheel
   // is placed off it; the pedal tiles that used to sit above this panel moved
