@@ -46,6 +46,16 @@ CAMERA_TARGET_FLOOR = 20.
 # 먼 다음 카메라) 푼다. 목표 이하로 달리고 있으면 카메라 CAM_HOLD_S초 전부터만 목표를
 # 상한으로 건다.
 CAM_DECEL_MS2 = 0.17
+# 2026-12-03: 카메라 기울기도 학습된 타력을 따른다 (ATC 자동 감속 세기와 같은 계산,
+# auto_turn_control.auto_decel_rate). 다만 카메라는 지날 때 속도가 중요해서 회전(0.85배,
+# 최대 0.35)처럼 올리지 않는다. 12-01/02 주행의 발 뗀 타력은 30-60km/h에서 중간값
+# 0.28-0.38이지만 하위 25%는 0.15-0.18(완만한 내리막). 그 0.17로 굴러갈 때 기울기
+# 0.20은 70->50 구간 카메라를 48.0, 80->60 구간을 57.5km/h로 지나고, 0.226은 50.6 / 60.1로
+# 제한을 넘는다. 그래서 0.6배, 0.17-0.20 사이. 지금 학습값(0.32)이면 0.19:
+# 80->60 감속 시작 810m -> 720m. 학습 전이면 예전 값 그대로 0.17.
+CAM_DECEL_AUTO_FACTOR = 0.6
+CAM_DECEL_LIMITS = (0.17, 0.20)
+CAM_DECEL_INTERVAL_S = 60.
 CAM_REACH_S = 6.
 CAM_START_MARGIN_KPH = 3.
 CAM_RELEASE_MARGIN_KPH = 10.
@@ -1187,6 +1197,20 @@ class RoadSpeedLimiter:
     self.atc_applied = False   # the ATC cap is the limit get_max_speed returned
     # ATC limit below V_CRUISE_MIN is in force (intersection turn); controlsd reads it.
     self.atc_low_active = False
+    # 카메라 감속 기울기 (CAM_DECEL_AUTO_FACTOR). 학습값은 1분에 한 번 저장되므로 1분마다 읽는다.
+    self.cam_decel = CAM_DECEL_MS2
+    self.cam_decel_t = -1e9
+
+  def _update_cam_decel(self, now):
+    if now - self.cam_decel_t < CAM_DECEL_INTERVAL_S:
+      return
+    self.cam_decel_t = now
+    try:
+      from selfdrive.controls.lib.auto_turn_control import auto_decel_rate
+      self.cam_decel = auto_decel_rate(Params().get("CommaFollowLearn"), CAM_DECEL_AUTO_FACTOR,
+                                       CAM_DECEL_LIMITS, CAM_DECEL_MS2)
+    except Exception:
+      self.cam_decel = CAM_DECEL_MS2
 
   def recv(self):
     try:
@@ -1344,7 +1368,8 @@ class RoadSpeedLimiter:
       return target_clu, True
     vt = target_clu * clu_to_ms
     d = float(left_dist) - vt * CAM_REACH_S
-    cap_ms = math.sqrt(vt * vt + 2. * CAM_DECEL_MS2 * max(0., d))
+    self._update_cam_decel(sec_since_boot())
+    cap_ms = math.sqrt(vt * vt + 2. * self.cam_decel * max(0., d))
     cap_clu = max(target_clu, cap_ms / clu_to_ms)
     v_ms = max(0., float(cluster_speed)) * clu_to_ms
 

@@ -150,24 +150,27 @@ def calculate_current_speed(left_dist, safe_speed_kph, safe_time, safe_decel_rat
   return max(safe_speed_kph, min(250, speed_mps * 3.6))
 
 
-def auto_decel_rate(learn_json):
-  """Turn slowdown slope [m/s^2] from the CommaFollowLearn param (str/bytes/None).
+def auto_decel_rate(learn_json, factor=AUTO_DECEL_FACTOR, limits=AUTO_DECEL_LIMITS,
+                    fallback=AUTO_DECEL_FALLBACK):
+  """Slowdown slope [m/s^2] from the CommaFollowLearn param (str/bytes/None):
+  factor x the learned coast decel over AUTO_DECEL_BAND_KPH, clipped to limits.
 
   Bins with too few samples use follow_accel_cap's default coast curve;
-  with none learned at all, AUTO_DECEL_FALLBACK.
+  with none learned at all, fallback. Also used for the camera curve
+  (road_speed_limiter.CAM_DECEL_*), with its own factor and limits.
   """
   from selfdrive.controls.lib.follow_accel_cap import COAST_BINS_KPH, default_coast_curve, read_follow_learn
   if not learn_json:
-    return AUTO_DECEL_FALLBACK
+    return fallback
   curve, _ = read_follow_learn(learn_json)
   if curve == default_coast_curve():
-    return AUTO_DECEL_FALLBACK   # nothing learned yet; the default curve is a guess
+    return fallback   # nothing learned yet; the default curve is a guess
   vals = [m for b, m in zip(COAST_BINS_KPH, curve)
           if AUTO_DECEL_BAND_KPH[0] <= b <= AUTO_DECEL_BAND_KPH[1] and math.isfinite(m)]
   if not vals:
-    return AUTO_DECEL_FALLBACK
-  rate = AUTO_DECEL_FACTOR * sum(vals) / len(vals)
-  return min(max(rate, AUTO_DECEL_LIMITS[0]), AUTO_DECEL_LIMITS[1])
+    return fallback
+  rate = factor * sum(vals) / len(vals)
+  return min(max(rate, limits[0]), limits[1])
 
 
 def _interp(x, xp, fp):
