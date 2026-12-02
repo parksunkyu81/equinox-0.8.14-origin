@@ -28,8 +28,11 @@ const char *MAP_BIN = "/data/media/0/minimap/minimap_kr.bin";
 constexpr double TILE = 0.01;            // degrees, as in build_minimap_db.py
 constexpr double M_PER_DEG = 111320.0;   // as selfdrive/route_map.py
 constexpr int MAX_TILES = 2500;          // a longer route draws without the map
-constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 62;   // the bottom strip holds the bar
-constexpr int STRIP_H = 52;
+constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 104;   // the bottom strip holds the bar
+// Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
+// what drawTileText fits), the bar scaled with them (10 px had gone with 24).
+constexpr int STRIP_H = 94;
+constexpr int STRIP_FONT = 49, BAR_H = 20, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
 constexpr float RETINT_PX = 3.f;         // re-tint the driven part after this much growth
 constexpr int RADIUS = 18;
 
@@ -409,19 +412,19 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     cp.setPen(Qt::NoPen);
     cp.setBrush(QColor(10, 12, 16, 200));
     cp.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
-    const int bx0 = 28, bx1 = w - 28, by = h - 16;
+    const int bx0 = 28, bx1 = w - 28, by = h - BAR_BOTTOM - BAR_H;   // by: the bar's top
     cp.setBrush(QColor(255, 255, 255, 50));
-    cp.drawRoundedRect(QRectF(bx0, by - 5, bx1 - bx0, 10), 5, 5);
+    cp.drawRoundedRect(QRectF(bx0, by, bx1 - bx0, BAR_H), BAR_H / 2, BAR_H / 2);
     cp.setBrush(ROUTE_AHEAD);
-    cp.drawRoundedRect(QRectF(bx0, by - 5, (bx1 - bx0) * frac, 10), 5, 5);
+    cp.drawRoundedRect(QRectF(bx0, by, (bx1 - bx0) * frac, BAR_H), BAR_H / 2, BAR_H / 2);
     QFont f("Open Sans");
-    f.setPixelSize(24);
+    f.setPixelSize(STRIP_FONT);
     f.setStyleName("Bold");
     cp.setFont(f);
     cp.setPen(Qt::white);
-    cp.drawText(QPointF(bx0, by - 12), km);
+    cp.drawText(QPointF(bx0, by - BAR_TEXT_GAP), km);
     cp.setPen(ROUTE_AHEAD);
-    cp.drawText(QPointF(bx1 - cp.fontMetrics().horizontalAdvance(pct), by - 12), pct);
+    cp.drawText(QPointF(bx1 - cp.fontMetrics().horizontalAdvance(pct), by - BAR_TEXT_GAP), pct);
     // Rounded corners: keep only what lies inside the rounded box, then the border.
     if (st.mask.size() != st.composite.size()) {
       st.mask = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
