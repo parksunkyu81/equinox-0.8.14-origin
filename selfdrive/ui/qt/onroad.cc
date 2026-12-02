@@ -1555,17 +1555,16 @@ static QString ndaSafetyLabel(int cam_type) {
 // fixed THERMAL_H rather than measured from its fonts, so this function can
 // place the block above it without drawing anything.
 //
-// 2026-12-02: the strip and the traffic light moved over the 페달 신호 tile
-// (drawThermal, on request) and the status block was already gone. thermal_top
-// is now only where the route map's bottom edge is measured from.
+// 2026-12-02 (on request): the status block is gone, the strip and the traffic
+// light moved over the 페달 신호 tile (drawThermal), the route map sits right
+// on top of the box (drawRouteMap) and the box took the map's width and edges,
+// x 1211..1859 on the 1880 px HUD.
 RightColumnLayout rightColumnLayout(int w, int h) {
-  constexpr int BOX_W = 699, BOX_H = 300;
+  constexpr int BOX_H = 300;
   constexpr int INFO_CLEAR = 50 - BOTTOM_ROW_DROP;
-  constexpr int GAP = 20;
   RightColumnLayout l;
-  l.turn_box = QRect(w - 10 - BOX_W, h - 10 - BOX_H - INFO_CLEAR, BOX_W, BOX_H);
-  l.thermal_bottom = l.turn_box.top() - GAP;
-  l.thermal_top = l.thermal_bottom - THERMAL_H;
+  l.turn_box = QRect(w - RIGHT_COLUMN_MARGIN - RIGHT_COLUMN_W, h - 10 - BOX_H - INFO_CLEAR,
+                     RIGHT_COLUMN_W, BOX_H);
   return l;
 }
 
@@ -1696,7 +1695,9 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
   // only while the box shows, so nothing changes length mid-drive.
   constexpr int GAUGE_GAP = 22;
   constexpr int GAUGE_HALF_W = (64 + 10) / 2;   // BALL_D + BALL_PEN in drawConfidenceGauge
-  constexpr int GAUGE_BOX_GAP = 20;
+  // 20 until the box narrowed by 40 px on its left (2026-12-02): widened by the
+  // same 40 so the bar and the gauge keep their place and length.
+  constexpr int GAUGE_BOX_GAP = 60;
   const int wheel_cx = (speed_panel_right_ > 0
                         ? speed_panel_right_ + WHEEL_GAP + wheel_d / 2
                         : icon_start_x);
@@ -3619,7 +3620,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   if (!(go_dist > 0 && go_time > 0)) return;
 
   if (width() < 1200) return;                   // carrot skips narrow screens too
-  // carrot's corner (rightColumnLayout): 699 wide, 10 px off the right edge
+  // carrot's corner (rightColumnLayout): 648 wide, 21 px off the right edge
   // and 17 px off the bottom. Every font is up a step from carrot's on
   // request (2026-11-24); the offsets below are re-spaced for them.
   const QRect box = rightColumnLayout(width(), height()).turn_box;
@@ -3710,14 +3711,15 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     p.drawRoundedRect(QRectF(label_x - 10, label_base - fm.ascent() - 4, tw + 20, th + 8), 10, 10);
     drawShadowText(p, label_x, label_base, shown, white, false);
   } else if (!road.isEmpty()) {
-    drawShadowText(p, label_x, label_base, road, white, false);
+    drawShadowText(p, label_x, label_base,
+                   QFontMetrics(p.font()).elidedText(road, Qt::ElideRight, box_w - (label_x - tbt_x) - 20),
+                   white, false);
   }
 
   // arrival time and distance left
   // The arrival line steps down from 56 px until it ends 24 px inside the
-  // right edge (a 3-digit minute count is the long case; in the 699 px box
-  // it settles near 46). The distance left is not tied to it any more: it is
-  // short, so it keeps 56 px.
+  // right edge (a 3-digit minute count is the long case). The distance left is
+  // not tied to it any more: it is short, so it keeps 56 px.
   const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
   const QString eta_text = QString("도착: %1분(%2)").arg(go_time / 60.0, 0, 'f', 1).arg(eta.toString("HH:mm"));
   const int eta_avail = box_w - 195 - 24;
@@ -3786,23 +3788,20 @@ void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom) {
   p.restore();
 }
 
-// Whole-route overview map (Community ShowRouteMap, 2026-12-02): as wide as the
-// thermal strip and the traffic light together (x 1211..1859 on the 1880 px
-// HUD), from RECORDER_GAP under the record button down to 12 px over the spot
-// the two had above the turn-info box (y 276..602). Placed off the 페달 신호
-// tile like the record button, so the map and the button can never overlap.
+// Whole-route overview map (Community ShowRouteMap, 2026-12-02): right on top of
+// the turn-info box, same left and right edges, 12 px clear (x 1211..1859,
+// y 385..711 on the 1880 x 1040 HUD). Never above RECORDER_GAP under the record
+// button, which is placed off the 페달 신호 tile.
 void NvgWindow::drawRouteMap(QPainter &p) {
   if (!uiState()->show_route_map || pedal_signal_tile_rect_.isEmpty()) return;
   const SubMaster &sm = *(uiState()->sm);
   if (!ndaFresh(sm)) return;
-  constexpr int RIGHT_MARGIN = 21, TRAFFIC_LIGHT_W = 264, TRAFFIC_LIGHT_GAP = 12, STRIP_GAP = 12;
-  const RightColumnLayout rc = rightColumnLayout(width(), height());
-  const int right = width() - RIGHT_MARGIN;
-  const int left = right - TRAFFIC_LIGHT_W - TRAFFIC_LIGHT_GAP - THERMAL_W;
+  constexpr int MAP_H = 326, BOX_GAP = 12;
+  const QRect turn_box = rightColumnLayout(width(), height()).turn_box;
   const int rec_top = std::max(10, pedal_signal_tile_rect_.top() - RECORDER_GAP - RECORDER_TOP_REF);
-  const int top = rec_top + RECORDER_SIZE + RECORDER_GAP;
-  const int bottom = rc.thermal_top - STRIP_GAP;
-  route_map_.draw(p, QRect(left, top, right - left, bottom - top), sm["roadLimitSpeed"].getRoadLimitSpeed());
+  const int bottom = turn_box.top() - BOX_GAP;
+  const int top = std::max(rec_top + RECORDER_SIZE + RECORDER_GAP, bottom - MAP_H);
+  route_map_.draw(p, QRect(turn_box.left(), top, turn_box.width(), bottom - top), sm["roadLimitSpeed"].getRoadLimitSpeed());
 }
 
 void NvgWindow::drawThermal(QPainter &p) {

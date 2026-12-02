@@ -17,15 +17,16 @@
 constexpr int RECORDER_TOP_REF = 190;
 constexpr int RECORDER_GAP = 19;
 
-// Right-hand onroad column, bottom up: turn-info box (carrot's spot), the
-// thermal strip's old spot above it (the strip now sits over the 페달 신호
-// tile). Computed in onroad.cc.
+// Right-hand onroad column: turn-info box (carrot's spot) with the route map on
+// top of it, both this wide and this far off the right edge. Computed in
+// onroad.cc.
+constexpr int RIGHT_COLUMN_W = 648;
+constexpr int RIGHT_COLUMN_MARGIN = 21;
+// Thermal strip, over the 페달 신호 tile.
 constexpr int THERMAL_W = 372;   // 338 (2 x 140 + 14, +15%) + 10% for room between readings
 constexpr int THERMAL_H = 89;    // 77 px it started at, +15%
 struct RightColumnLayout {
   QRect turn_box;
-  int thermal_top = 0;      // the thermal strip's old spot (route map bottom), top and bottom
-  int thermal_bottom = 0;
 };
 RightColumnLayout rightColumnLayout(int w, int h);
 
