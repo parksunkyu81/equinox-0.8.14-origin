@@ -175,6 +175,15 @@ LAUNCH_GO_HOLD_S = 0.30      # the opening must hold this long
 LAUNCH_GO_EARLY_OPEN_M = 0.6
 LAUNCH_GO_EARLY_HOLD_S = 0.20
 LAUNCH_GO_EARLY_PLAN_MS = 0.5
+# The lead must also read at least this fast for an EARLY GO. 2026-12-02
+# 00-14-03 seg 30/31 (a truck standing with its brake lights on, the light
+# turned green, traffic moving in the right lane): the model read the truck
+# 0.6-0.9 m further away at 0.4-0.7 m/s with the plan v(2 s) around 0.5, at lead
+# prob 0.94-0.97. EARLY GO passed and the 0.5 m/s speed check flickered: 11
+# pedal pulses. Replay of 950 segments (11-26..12-02): those 11 -> 0; of 178
+# good launches none is lost, 27 start later (3 by more than 1 s). The 1.5 m
+# rule has no such check and is unchanged.
+LAUNCH_GO_EARLY_LEAD_SPEED_MS = 0.8
 # MODEL CONFIRM: a second way to latch a standstill launch, from the driving
 # model's own plan instead of the lead track. The lead detector in
 # dynamic_follow only arms on a lead that reads stopped and steady; on
@@ -682,7 +691,8 @@ class StopAccelBoostLatch:
     else:
       self.go_early_elapsed = 0.0
     early_go = bool(self.go_early_elapsed >= LAUNCH_GO_EARLY_HOLD_S and
-                    math.isfinite(plan_speed) and plan_speed >= LAUNCH_GO_EARLY_PLAN_MS)
+                    math.isfinite(plan_speed) and plan_speed >= LAUNCH_GO_EARLY_PLAN_MS and
+                    lead_speed >= LAUNCH_GO_EARLY_LEAD_SPEED_MS)
     self.guard = follow_guard(v_ego, lead_distance)
     self.standstill_launch = bool(
       standstill_launch_enabled and self.latched and
