@@ -268,11 +268,8 @@ void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size) {
     p.drawPolyline(line);
     p.setPen(QPen(ROUTE_AHEAD, 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.drawPolyline(line);
-    // start and destination
-    const QPointF s = line.first(), e = line.last();
-    p.setPen(QPen(QColor(40, 40, 40), 3));
-    p.setBrush(Qt::white);
-    p.drawEllipse(s, 8, 8);
+    // destination (the start dot goes over the driven part, see draw())
+    const QPointF e = line.last();
     p.setPen(QPen(Qt::white, 3));
     p.setBrush(QColor(230, 60, 60));
     p.drawEllipse(e, 11, 11);
@@ -402,6 +399,11 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
       cp.drawPolyline(done);
       cp.setPen(QPen(ROUTE_DONE, 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       cp.drawPolyline(done);
+      // Start dot, the destination's size, over the driven part that used to
+      // cover it.
+      cp.setPen(QPen(QColor(40, 40, 40), 3));
+      cp.setBrush(Qt::white);
+      cp.drawEllipse(v.m2px(st.route_xy.front()), 11, 11);
     }
     const int w = st.composite.width(), h = st.composite.height();
     cp.setPen(Qt::NoPen);
