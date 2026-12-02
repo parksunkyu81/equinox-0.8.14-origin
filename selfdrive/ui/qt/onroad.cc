@@ -3801,7 +3801,8 @@ void NvgWindow::drawRouteMap(QPainter &p) {
   const int rec_top = std::max(10, pedal_signal_tile_rect_.top() - RECORDER_GAP - RECORDER_TOP_REF);
   const int bottom = turn_box.top() - BOX_GAP;
   const int top = std::max(rec_top + RECORDER_SIZE + RECORDER_GAP, bottom - MAP_H);
-  route_map_.draw(p, QRect(turn_box.left(), top, turn_box.width(), bottom - top), sm["roadLimitSpeed"].getRoadLimitSpeed());
+  route_map_.draw(p, QRect(turn_box.left(), top, turn_box.width(), bottom - top), sm["roadLimitSpeed"].getRoadLimitSpeed(),
+                  sm["lateralPlan"].getLateralPlan());
 }
 
 void NvgWindow::drawThermal(QPainter &p) {

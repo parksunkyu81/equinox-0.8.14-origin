@@ -31,7 +31,10 @@ public:
   ~RouteMapView();
   // Draws into box: the map when nda carries a placed route, a short "waiting
   // for the route" card while a guidance is running without one, else nothing.
-  void draw(QPainter &p, const QRect &box, const cereal::RoadLimitSpeed::Reader &nda);
+  // While a navigation lane change is needed (route_zoom.h) the stretch ahead is
+  // shown zoomed in instead; lp tells when the change is over.
+  void draw(QPainter &p, const QRect &box, const cereal::RoadLimitSpeed::Reader &nda,
+            const cereal::LateralPlan::Reader &lp);
 
   struct State;   // shared with the worker thread
 

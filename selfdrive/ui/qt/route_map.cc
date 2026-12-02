@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "selfdrive/common/timing.h"
+#include "selfdrive/ui/qt/route_zoom.h"
 
 namespace {
 
@@ -51,6 +52,14 @@ const QColor ROAD_COL[7] = {QColor(200, 160, 90), QColor(175, 160, 120), QColor(
                             QColor(120, 124, 132), QColor(95, 100, 110), QColor(70, 76, 86),
                             QColor(58, 63, 72)};
 constexpr float ROAD_W[7] = {3.f, 3.f, 2.f, 2.f, 1.f, 1.f, 1.f};
+// The zoomed-in view (RouteZoomTracker): road widths, the stretch it shows before
+// and after the point, and how far it may zoom in.
+constexpr float ZOOM_ROAD_W[7] = {16.f, 14.f, 12.f, 10.f, 8.f, 6.f, 4.f};
+constexpr float ZOOM_BACK_TURN = 230.f, ZOOM_BACK_FORK = 380.f, ZOOM_FWD = 100.f;
+constexpr double ZOOM_MAX_SCALE = 1.2;   // px per metre
+constexpr int ZOOM_PAD = 40;
+constexpr float ZOOM_OFF_M = 40.f;       // the point moved this far on the route: make it again
+const QColor ZOOM_ORANGE(255, 140, 0);
 
 bool inflate_blob(const uint8_t *src, size_t n, std::vector<uint8_t> &out) {
   out.resize(std::max<size_t>(n * 6, 4096));
@@ -131,7 +140,30 @@ struct View {
   double scale = 1.;    // px per metre
   double cx = 0., cy = 0.;   // metre centre
   double px = 0., py = 0.;   // pixel centre
-  QPointF m2px(const QPointF &m) const { return QPointF(px + (m.x() - cx) * scale, py - (m.y() - cy) * scale); }
+  double ca = 1., sa = 0.;   // turned by this angle (the zoomed view is heading up)
+  QPointF m2px(const QPointF &m) const {
+    const double dx = m.x() - cx, dy = m.y() - cy;
+    return QPointF(px + (dx * ca - dy * sa) * scale, py - (dx * sa + dy * ca) * scale);
+  }
+};
+
+// The map file's index entries for a block of tiles.
+struct TileIndex {
+  int tx0 = 0, tx1 = -1, ty0 = 0, ty1 = -1;
+  std::unordered_map<int64_t, std::array<uint32_t, 3>> entries;
+  bool covers(int ax0, int ax1, int ay0, int ay1) const {
+    return tx0 <= ax0 && ax1 <= tx1 && ty0 <= ay0 && ay1 <= ty1;
+  }
+};
+
+// The zoomed-in picture and the route stretch on it.
+struct Zoom {
+  QImage base;
+  int id = -1;
+  uint32_t version = 0;
+  float s_pt = 0.f;
+  std::vector<QPointF> px;   // box-local pixels
+  std::vector<float> cum;    // metres along the route
 };
 
 }  // namespace
@@ -162,6 +194,16 @@ struct RouteMapView::State {
   QString composite_km;
   QImage mask;               // the rounded box, alpha only
   uint32_t composite_serial = 0;
+  // Zoomed-in view. tiles is the worker's own (one worker at a time: busy).
+  TileIndex tiles;
+  Zoom zoom_new;             // worker -> GUI, under m
+  bool zoom_ready = false;   // under m
+  RouteZoomTracker tracker;
+  Zoom zoom;
+  QImage zoom_composite;
+  int zoom_bucket = -1;
+  bool zoom_changing = false, zoom_changed = false;
+  double zoom_attempt_ms = -1e12;
 };
 
 namespace {
@@ -174,30 +216,36 @@ struct NamedRoad {
   QRectF box;
 };
 
+// zoom: wide roads only -- no buildings, no names.
 void render_background(QPainter &p, const RouteData &r, const View &v, const QSize &size,
-                       std::vector<NamedRoad> &named) {
+                       std::vector<NamedRoad> &named, TileIndex &tiles, bool zoom = false) {
   // The box's extent in degrees, then the tiles under it.
-  const double half_w = size.width() / 2.0 / v.scale, half_h = size.height() / 2.0 / v.scale;
+  double half_w = size.width() / 2.0 / v.scale, half_h = size.height() / 2.0 / v.scale;
+  if (zoom) half_w = half_h = std::hypot(half_w, half_h);   // turned box
   const double lon_a = r.lon0 + (v.cx - half_w) / r.kx, lon_b = r.lon0 + (v.cx + half_w) / r.kx;
   const double lat_a = r.lat0 + (v.cy - half_h) / M_PER_DEG, lat_b = r.lat0 + (v.cy + half_h) / M_PER_DEG;
   const int tx0 = (int)std::floor(lon_a / TILE), tx1 = (int)std::floor(lon_b / TILE);
   const int ty0 = (int)std::floor(lat_a / TILE), ty1 = (int)std::floor(lat_b / TILE);
   if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > MAX_TILES) return;
 
-  QFile idx_file(MAP_IDX);
-  if (!idx_file.open(QIODevice::ReadOnly)) return;
-  const QByteArray idx = idx_file.readAll();
-  std::unordered_map<int64_t, std::array<uint32_t, 3>> index;
-  for (int i = 0; i + 16 <= idx.size(); i += 16) {
-    int16_t tx, ty;
-    uint32_t off, rl, bl;
-    memcpy(&tx, idx.constData() + i, 2);
-    memcpy(&ty, idx.constData() + i + 2, 2);
-    memcpy(&off, idx.constData() + i + 4, 4);
-    memcpy(&rl, idx.constData() + i + 8, 4);
-    memcpy(&bl, idx.constData() + i + 12, 4);
-    const int x = tx + 12000, y = ty + 3000;
-    if (x >= tx0 && x <= tx1 && y >= ty0 && y <= ty1) index[(int64_t)x * 100000 + y] = {off, rl, bl};
+  // Kept for the zoomed views of the same route: the whole index is 1.3 MB.
+  if (!tiles.covers(tx0, tx1, ty0, ty1)) {
+    QFile idx_file(MAP_IDX);
+    if (!idx_file.open(QIODevice::ReadOnly)) return;
+    const QByteArray idx = idx_file.readAll();
+    tiles.entries.clear();
+    for (int i = 0; i + 16 <= idx.size(); i += 16) {
+      int16_t tx, ty;
+      uint32_t off, rl, bl;
+      memcpy(&tx, idx.constData() + i, 2);
+      memcpy(&ty, idx.constData() + i + 2, 2);
+      memcpy(&off, idx.constData() + i + 4, 4);
+      memcpy(&rl, idx.constData() + i + 8, 4);
+      memcpy(&bl, idx.constData() + i + 12, 4);
+      const int x = tx + 12000, y = ty + 3000;
+      if (x >= tx0 && x <= tx1 && y >= ty0 && y <= ty1) tiles.entries[(int64_t)x * 100000 + y] = {off, rl, bl};
+    }
+    tiles.tx0 = tx0; tiles.tx1 = tx1; tiles.ty0 = ty0; tiles.ty1 = ty1;
   }
   FILE *bin = fopen(MAP_BIN, "rb");
   if (!bin) return;
@@ -206,7 +254,8 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
   // the bigger roads (buildings are under a pixel there and are not even inflated).
   const double m_per_px = 1.0 / v.scale;
   const int max_cls = m_per_px < 5 ? 6 : m_per_px < 15 ? 5 : m_per_px < 40 ? 4 : m_per_px < 100 ? 3 : 2;
-  const bool buildings = m_per_px < 30;
+  const bool buildings = !zoom && m_per_px < 30;
+  const QRectF box_px = QRectF(0, 0, size.width(), size.height()).adjusted(-20, -20, 20, 20);
 
   auto to_px = [&](const QPointF &ll) {
     return v.m2px(QPointF((ll.x() - r.lon0) * r.kx, (ll.y() - r.lat0) * M_PER_DEG));
@@ -216,8 +265,9 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
   std::vector<QPointF> pts;
   p.setPen(Qt::NoPen);
   p.setBrush(BLD);
-  for (const auto &kv : index) {
+  for (const auto &kv : tiles.entries) {
     const int tx = (int)(kv.first / 100000), ty = (int)(kv.first % 100000);
+    if (tx < tx0 || tx > tx1 || ty < ty0 || ty > ty1) continue;
     const uint32_t off = kv.second[0], rl = kv.second[1], bl = kv.second[2];
     raw.resize(buildings ? rl + bl : rl);
     if (fseek(bin, off, SEEK_SET) != 0 || fread(raw.data(), 1, raw.size(), bin) != raw.size()) continue;
@@ -234,7 +284,7 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
         memcpy(&name_i, &rb[pos + 1], 2);
         pos += 3;
         if (!read_pts(rb, pos, tx, ty, pts)) break;
-        const bool has_name = cls <= 4 && name_i < names.size() && !names[name_i].isEmpty() && pts.size() > 1;
+        const bool has_name = !zoom && cls <= 4 && name_i < names.size() && !names[name_i].isEmpty() && pts.size() > 1;
         if (cls > max_cls && !has_name) continue;
         QPolygonF poly;
         poly.reserve((int)pts.size());
@@ -245,6 +295,7 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
             named.push_back({cls, QString::fromUtf8(names[name_i]), poly, extent});
           }
         }
+        if (zoom && !poly.boundingRect().adjusted(-1, -1, 1, 1).intersects(box_px)) continue;
         if (cls <= max_cls) roads[cls].push_back(std::move(poly));
       }
     }
@@ -264,7 +315,7 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
   fclose(bin);
   p.setBrush(Qt::NoBrush);
   for (int cls = 6; cls >= 0; cls--) {
-    p.setPen(QPen(ROAD_COL[cls], ROAD_W[cls], Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setPen(QPen(ROAD_COL[cls], zoom ? ZOOM_ROAD_W[cls] : ROAD_W[cls], Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     for (const auto &poly : roads[cls]) p.drawPolyline(poly);
   }
 }
@@ -582,7 +633,7 @@ void build_layer(std::shared_ptr<RouteMapView::State> st, QSize size, QString go
     QPainter p(&img);
     p.setRenderHint(QPainter::Antialiasing);
     std::vector<NamedRoad> named;
-    render_background(p, r, v, size, named);
+    render_background(p, r, v, size, named, st->tiles);
     QPolygonF line;
     line.reserve((int)r.xy.size());
     for (const auto &q : r.xy) line << v.m2px(q);
@@ -614,17 +665,209 @@ int index_at(const std::vector<float> &cum, float s) {
   return std::clamp(k, 0, n - 2);
 }
 
+QPointF point_at(const std::vector<QPointF> &xy, const std::vector<float> &cum, float s) {
+  const int k = index_at(cum, s);
+  const float seg = cum[k + 1] - cum[k];
+  const double t = seg > 0.f ? std::clamp((s - cum[k]) / seg, 0.f, 1.f) : 0.;
+  return xy[k] + (xy[k + 1] - xy[k]) * t;
+}
+
+void round_corners(QImage &img, QImage &mask) {
+  const int w = img.width(), h = img.height();
+  if (mask.size() != img.size()) {
+    mask = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
+    mask.fill(Qt::transparent);
+    QPainter mp(&mask);
+    mp.setRenderHint(QPainter::Antialiasing);
+    mp.setPen(Qt::NoPen);
+    mp.setBrush(Qt::black);
+    mp.drawRoundedRect(QRectF(0, 0, w, h), RADIUS, RADIUS);
+  }
+  QPainter p(&img);
+  p.setRenderHint(QPainter::Antialiasing);
+  p.setCompositionMode(QPainter::CompositionMode_DestinationIn);
+  p.drawImage(0, 0, mask);
+  p.setCompositionMode(QPainter::CompositionMode_SourceOver);
+  p.setPen(QPen(QColor(255, 255, 255, 80), 2));
+  p.setBrush(Qt::NoBrush);
+  p.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), RADIUS, RADIUS);
+}
+
+// Worker: the zoomed-in picture of one instruction, heading up, fitted to the
+// route from ZOOM_BACK before the point to ZOOM_FWD after it. It does not follow
+// the car, so it is made once.
+void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uint32_t version, float s_pt,
+                bool fork, bool right) {
+  const RouteData &r = st->route;   // written only by build_layer, which busy keeps out
+  if (r.version != version || r.xy.size() < 2) {
+    st->busy = false;
+    return;
+  }
+  const float back = fork ? ZOOM_BACK_FORK : ZOOM_BACK_TURN;
+  const float s0 = std::clamp(s_pt - back, 0.f, r.length), s1 = std::clamp(s_pt + ZOOM_FWD, 0.f, r.length);
+  Zoom z;
+  z.id = id;
+  z.version = version;
+  z.s_pt = s_pt;
+  std::vector<QPointF> m{point_at(r.xy, r.cum, s0)};
+  z.cum.push_back(s0);
+  for (size_t i = 0; i < r.cum.size(); i++) {
+    if (r.cum[i] > s0 && r.cum[i] < s1) {
+      m.push_back(r.xy[i]);
+      z.cum.push_back(r.cum[i]);
+    }
+  }
+  m.push_back(point_at(r.xy, r.cum, s1));
+  z.cum.push_back(s1);
+
+  // Up: the way the car comes to the point.
+  const QPointF pt = point_at(r.xy, r.cum, s_pt);
+  const QPointF d = point_at(r.xy, r.cum, std::max(s0, s_pt - 20.f)) - m.front();
+  View v;
+  const double ang = std::atan2(d.x(), d.y());
+  v.ca = std::cos(ang);
+  v.sa = std::sin(ang);
+  double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
+  for (const auto &q : m) {
+    const double x = q.x() * v.ca - q.y() * v.sa, y = q.x() * v.sa + q.y() * v.ca;
+    x0 = std::min(x0, x); x1 = std::max(x1, x);
+    y0 = std::min(y0, y); y1 = std::max(y1, y);
+  }
+  const double aw = size.width() - 2 * ZOOM_PAD, ah = size.height() - STRIP_H - 2 * ZOOM_PAD;
+  v.scale = std::min({aw / std::max(x1 - x0, 50.), ah / std::max(y1 - y0, 50.), ZOOM_MAX_SCALE});
+  const double mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  v.cx = mx * v.ca + my * v.sa;
+  v.cy = -mx * v.sa + my * v.ca;
+  v.px = size.width() / 2.;
+  v.py = ZOOM_PAD + ah / 2;
+
+  QImage img(size, QImage::Format_ARGB32_Premultiplied);
+  img.fill(BG);
+  {
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing);
+    std::vector<NamedRoad> named;
+    // Tiles under the whole picture, the strip included.
+    View bv = v;
+    render_background(p, r, bv, QSize(size.width(), size.height() + STRIP_H), named, st->tiles, true);
+    // The whole route, so it runs off the picture rather than ending in it.
+    QPolygonF line;
+    const int a = std::max(0, index_at(r.cum, s0) - 40), b = std::min((int)r.xy.size() - 1, index_at(r.cum, s1) + 40);
+    for (int i = a; i <= b; i++) line << v.m2px(r.xy[i]);
+    p.setBrush(Qt::NoBrush);
+    p.setPen(QPen(QColor(0, 0, 0, 170), 22, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(line);
+    p.setPen(QPen(ROUTE_AHEAD, 16, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(line);
+    // Behind the stretch: driven already whenever this is on screen.
+    QPolygonF driven;
+    for (int i = a; i <= index_at(r.cum, s0); i++) driven << v.m2px(r.xy[i]);
+    driven << v.m2px(m.front());
+    p.setPen(QPen(ROUTE_DONE, 16, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawPolyline(driven);
+    p.setPen(QPen(Qt::white, 3));
+    p.setBrush(ZOOM_ORANGE);
+    p.drawEllipse(v.m2px(pt), 15, 15);
+    const int w = size.width(), h = size.height();
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(10, 12, 16, 215));
+    p.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
+    p.setFont(label_font(44));
+    p.setPen(Qt::white);
+    const char *what = fork ? (right ? "오른쪽 분기까지" : "왼쪽 분기까지") : (right ? "우회전까지" : "좌회전까지");
+    p.drawText(QRect(28, h - STRIP_H, w - 56, STRIP_H), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(what));
+  }
+  QImage mask;
+  round_corners(img, mask);
+  z.base = img;
+  z.px.reserve(m.size());
+  for (const auto &q : m) z.px.push_back(v.m2px(q));
+  std::lock_guard<std::mutex> lk(st->m);
+  st->zoom_new = std::move(z);
+  st->zoom_ready = true;
+  st->busy = false;
+}
+
+// The zoomed-in view, from its one picture: the driven part, the badge and the
+// distance are redrawn every 10 m, the arrow every paint. False: not ready.
+bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t version, float s, float dist) {
+  const RouteZoomTracker &tr = st.tracker;
+  Zoom &z = st.zoom;
+  if (z.base.isNull() || z.id != tr.id || z.version != version || z.base.size() != box.size()) return false;
+  const int bucket = std::max(0, (int)std::lround(dist / 10.f));
+  if (st.zoom_composite.isNull() || bucket != st.zoom_bucket || tr.changing != st.zoom_changing ||
+      tr.changed() != st.zoom_changed) {
+    st.zoom_bucket = bucket;
+    st.zoom_changing = tr.changing;
+    st.zoom_changed = tr.changed();
+    st.zoom_composite = z.base.copy();
+    QPainter cp(&st.zoom_composite);
+    cp.setRenderHint(QPainter::Antialiasing);
+    const int w = box.width(), h = box.height();
+    if (s > z.cum.front()) {
+      QPolygonF done;
+      const int k = index_at(z.cum, s);
+      for (int i = 0; i <= k; i++) done << z.px[i];
+      done << point_at(z.px, z.cum, s);
+      cp.save();
+      cp.setClipRect(QRect(2, 2, w - 4, h - STRIP_H - 2));
+      cp.setBrush(Qt::NoBrush);
+      cp.setPen(QPen(ROUTE_DONE, 16, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      cp.drawPolyline(done);
+      cp.restore();
+    }
+    cp.setFont(label_font(30));
+    const QString text = QString::fromUtf8(tr.changing ? "차선변경 중" : tr.changed() ? "차선변경 끝" : tr.right ? "오른쪽 차로로 ▶" : "◀ 왼쪽 차로로");
+    const double tw = cp.fontMetrics().horizontalAdvance(text) + 44;
+    QRectF badge(14, 14, tw, 52);
+    // The other corner when the route runs under this one.
+    for (const auto &q : z.px) {
+      if (badge.adjusted(-20, -20, 20, 20).contains(q)) {
+        badge.moveRight(w - 14);
+        break;
+      }
+    }
+    cp.setPen(QPen(ZOOM_ORANGE, 3));
+    cp.setBrush(QColor(12, 15, 20, 235));
+    cp.drawRoundedRect(badge, 14, 14);
+    cp.setPen(Qt::white);
+    cp.drawText(badge, Qt::AlignCenter, text);
+    cp.setFont(label_font(52));
+    cp.setPen(QColor(255, 170, 60));
+    cp.drawText(QRect(28, h - STRIP_H, w - 56, STRIP_H), Qt::AlignRight | Qt::AlignVCenter,
+                QString("%1 m").arg(bucket * 10));
+  }
+  p.drawImage(box.topLeft(), st.zoom_composite);
+
+  const float sc = std::clamp(s, z.cum.front(), z.cum.back());
+  const int k = index_at(z.cum, sc);
+  const QPointF c = point_at(z.px, z.cum, sc) + QPointF(box.topLeft()), d = z.px[k + 1] - z.px[k];
+  const double ang = std::atan2(d.x(), -d.y()), ca = std::cos(ang), sa = std::sin(ang);
+  const QPointF tri[4] = {{0, -30}, {19.5, 21}, {0, 10.5}, {-19.5, 21}};
+  QPolygonF arrow;
+  for (const auto &q : tri) arrow << c + QPointF(q.x() * ca - q.y() * sa, q.x() * sa + q.y() * ca);
+  p.setPen(Qt::NoPen);
+  p.setBrush(QColor(255, 210, 0, 70));
+  p.drawEllipse(c, 32, 32);
+  p.setPen(QPen(Qt::black, 2));
+  p.setBrush(QColor(255, 210, 0));
+  p.drawPolygon(arrow);
+  return true;
+}
+
 }  // namespace
 
 RouteMapView::RouteMapView() : st_(std::make_shared<State>()) {}
 RouteMapView::~RouteMapView() {}
 
-void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSpeed::Reader &nda) {
+void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSpeed::Reader &nda,
+                        const cereal::LateralPlan::Reader &lp) {
   if (box.width() < 100 || box.height() < 100) return;
   p.save();
   p.setRenderHint(QPainter::Antialiasing);
   const bool valid = nda.getMiniMapValid();
   if (!valid) {
+    st_->tracker.clear();
     // Guidance running but no route from the phone: say so, so a missing
     // TmapNda setting shows on the screen instead of an empty corner.
     if (nda.getGoPosDist() > 0 && nda.getGoPosTime() > 0) {
@@ -663,6 +906,38 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     st.wanted_goal = st.goal;
     st.busy = true;
     std::thread(build_layer, st_, box.size(), st.goal).detach();
+  }
+
+  // Zoomed in on the stretch ahead while a lane change is needed.
+  const float car_s = nda.getRouteMapProgress(), dist = nda.getXDistToTurn();
+  RouteZoomTracker &tr = st.tracker;
+  tr.update(now_ms, nda.getAtcType().cStr(), dist, (int)lp.getLaneChangeState(), (int)lp.getLaneChangeDirection());
+  {
+    std::lock_guard<std::mutex> lk(st.m);
+    if (st.zoom_ready) {
+      st.zoom = std::move(st.zoom_new);
+      st.zoom_new = Zoom();
+      st.zoom_ready = false;
+      st.zoom_composite = QImage();
+    }
+  }
+  if (tr.build) {
+    const float s_pt = std::min(car_s + std::max(dist, 0.f), nda.getRouteMapLength());
+    const bool have = !st.zoom.base.isNull() && st.zoom.id == tr.id && st.zoom.version == version &&
+                      st.zoom.base.size() == box.size() &&
+                      (dist <= 0.f || std::fabs(st.zoom.s_pt - s_pt) <= ZOOM_OFF_M);
+    if (!have && built == version && !st.busy && now_ms - st.zoom_attempt_ms > 3000.) {
+      st.zoom_attempt_ms = now_ms;
+      st.busy = true;
+      std::thread(build_zoom, st_, box.size(), tr.id, version, s_pt, tr.fork, tr.right).detach();
+    }
+  } else if (!st.zoom.base.isNull() && (st.zoom.id != tr.id || !tr.known())) {
+    st.zoom = Zoom();   // the instruction is over: give the memory back
+    st.zoom_composite = QImage();
+  }
+  if (tr.show && draw_zoom(p, box, st, version, car_s, dist)) {
+    p.restore();
+    return;
   }
 
   QImage layer;
@@ -750,21 +1025,8 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     cp.setPen(ROUTE_AHEAD);
     cp.drawText(QPointF(bx1 - cp.fontMetrics().horizontalAdvance(pct), by - BAR_TEXT_GAP), pct);
     // Rounded corners: keep only what lies inside the rounded box, then the border.
-    if (st.mask.size() != st.composite.size()) {
-      st.mask = QImage(w, h, QImage::Format_ARGB32_Premultiplied);
-      st.mask.fill(Qt::transparent);
-      QPainter mp(&st.mask);
-      mp.setRenderHint(QPainter::Antialiasing);
-      mp.setPen(Qt::NoPen);
-      mp.setBrush(Qt::black);
-      mp.drawRoundedRect(QRectF(0, 0, w, h), RADIUS, RADIUS);
-    }
-    cp.setCompositionMode(QPainter::CompositionMode_DestinationIn);
-    cp.drawImage(0, 0, st.mask);
-    cp.setCompositionMode(QPainter::CompositionMode_SourceOver);
-    cp.setPen(QPen(QColor(255, 255, 255, 80), 2));
-    cp.setBrush(Qt::NoBrush);
-    cp.drawRoundedRect(QRectF(1, 1, w - 2, h - 2), RADIUS, RADIUS);
+    cp.end();
+    round_corners(st.composite, st.mask);
   }
   p.drawImage(box.topLeft(), st.composite);
 
