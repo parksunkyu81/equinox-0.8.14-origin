@@ -398,9 +398,9 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
       const QPointF a = st.route_xy[k], b = st.route_xy[k + 1];
       done << v.m2px(a + (b - a) * t);
       cp.setBrush(Qt::NoBrush);
-      cp.setPen(QPen(QColor(0, 0, 0, 150), 10, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      cp.setPen(QPen(QColor(0, 0, 0, 170), 11, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       cp.drawPolyline(done);
-      cp.setPen(QPen(ROUTE_DONE, 6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      cp.setPen(QPen(ROUTE_DONE, 7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       cp.drawPolyline(done);
     }
     const int w = st.composite.width(), h = st.composite.height();
