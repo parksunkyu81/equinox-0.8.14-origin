@@ -36,7 +36,7 @@ constexpr int RADIUS = 18;
 const QColor BG(18, 22, 28);
 const QColor BLD(60, 66, 76, 120);
 const QColor ROUTE_AHEAD(40, 170, 255);
-const QColor ROUTE_DONE(165, 165, 165);
+const QColor ROUTE_DONE(60, 220, 120);
 // OSM class (0 motorway .. 6 service) -> colour and width at this overview scale.
 const QColor ROAD_COL[7] = {QColor(200, 160, 90), QColor(175, 160, 120), QColor(150, 150, 150),
                             QColor(120, 124, 132), QColor(95, 100, 110), QColor(70, 76, 86),
