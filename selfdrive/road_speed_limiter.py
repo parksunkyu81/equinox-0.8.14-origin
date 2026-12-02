@@ -648,6 +648,7 @@ ATC_LOG_PATH = os.getenv("AUTO_TURN_LOG_PATH", "/data/log/auto_turn.jsonl")
 ATC_LOG_INTERVAL_S = 1.0
 ATC_LOG_MAX_BYTES = 2 * 1024 * 1024
 ATC_PARAMS_INTERVAL_S = 1.0
+ATC_AUTO_DECEL_INTERVAL_S = 60.
 # The loop used to block up to 1 s on the socket and publish once per packet.
 # ATC counts the distance to the turn down between packets and its speed cap
 # and lane-change type must follow that, so the loop now runs at 20 Hz.
@@ -760,6 +761,9 @@ class AtcRunner:
     self.carstate_t = -1e9
     self.last_t = None
     self.params_t = -1e9
+    self.auto_decel_t = -1e9
+    from selfdrive.controls.lib.auto_turn_control import AUTO_DECEL_FALLBACK
+    self.auto_decel = AUTO_DECEL_FALLBACK
     self.log_path = log_path
     self.log_t = -1e9
     self.prev_key = None
@@ -778,10 +782,18 @@ class AtcRunner:
         return int(v) if v is not None and len(v) else default
       except (TypeError, ValueError):
         return default
+    # 자동 감속 세기: follow_learner saves the coast decel once a minute.
+    if now - self.auto_decel_t >= ATC_AUTO_DECEL_INTERVAL_S:
+      self.auto_decel_t = now
+      try:
+        self.auto_decel = atc_mod.auto_decel_rate(self.params.get("CommaFollowLearn"))
+      except Exception:
+        self.auto_decel = atc_mod.AUTO_DECEL_FALLBACK
     self.atc.set_params(get_int("AutoTurnControl", atc_mod.DEFAULT_MODE),
                         get_int("AutoTurnControlSpeedTurn", atc_mod.DEFAULT_SPEED_TURN),
                         get_int("AutoTurnControlTurnEnd", atc_mod.DEFAULT_TURN_END),
-                        get_int("AutoNaviSpeedDecelRate", atc_mod.DEFAULT_DECEL_RATE))
+                        get_int("AutoNaviSpeedDecelRate", atc_mod.DEFAULT_DECEL_RATE),
+                        self.auto_decel)
 
   def _read_carstate(self, now):
     try:

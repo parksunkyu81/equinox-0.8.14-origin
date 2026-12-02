@@ -80,7 +80,7 @@ def manager_init() -> None:
     ("AutoTurnControl", "0"),
     ("AutoTurnControlSpeedTurn", "15"),
     ("AutoTurnControlTurnEnd", "6"),
-    ("AutoNaviSpeedDecelRate", "20"),
+    ("AutoNaviSpeedDecelRate", "0"),   # 0 = 자동: the learned coast decel (auto_turn_control.auto_decel_rate)
 
     # Dynamic TR
     ("CustomTREnabled", "1"),

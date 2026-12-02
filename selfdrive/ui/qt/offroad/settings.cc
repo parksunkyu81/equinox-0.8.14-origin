@@ -958,15 +958,18 @@ CommunityPanel::CommunityPanel(QWidget* parent) : QWidget(parent) {
                turnEndOptions, 6);
 
   QList<QPair<int, QString>> decelOptions;
+  decelOptions.push_back({0, "자동 (권장)"});
   for (int v = 10; v <= 300; v += 10) {
     QString text = QString("%1 m/s²").arg(v / 100.0, 0, 'f', 2);
-    if (v == 20) text += " (권장)";
     decelOptions.push_back({v, text});
   }
   addAtcSelect("AutoNaviSpeedDecelRate", "회전 감속 세기",
-               "회전 전에 속도를 줄이는 기울기입니다. 이 차는 브레이크 없이 타력으로만 줄이고, 타력 감속은 0.17~0.20 m/s²라서 "
-               "0.20을 권장합니다. 크게 하면 늦게 줄이기 시작해 빠른 속도로 회전 지점에 닿습니다 (당근 기본값 1.20은 브레이크를 쓰는 차 기준).",
-               decelOptions, 20);
+               "회전 전에 속도를 줄이는 기울기입니다. 이 차는 브레이크 없이 타력으로만 줄입니다.\n"
+               "· 자동 (권장): 이 차가 실제로 페달을 뗐을 때 줄어드는 정도(주행 중 학습, 보통 0.25~0.30)에 맞춥니다. "
+               "60 km/h면 약 430 m, 50 km/h면 약 270 m 앞부터 줄입니다.\n"
+               "· 숫자가 작을수록 멀리서부터 천천히 줄입니다 (0.10이면 60 km/h에서 약 1 km 앞). 너무 일찍 줄면 가속 페달을 밟게 됩니다.\n"
+               "· 숫자가 클수록 늦게 줄이기 시작해, 내리막에서는 빠른 속도로 회전 지점에 닿을 수 있습니다.",
+               decelOptions, 0);
 
   // Not a ParamControl, so it goes in by hand rather than through the list
   // above: this one opens a view instead of flipping a stored setting.

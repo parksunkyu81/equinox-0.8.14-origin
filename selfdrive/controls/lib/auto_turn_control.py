@@ -84,6 +84,22 @@ DEFAULT_TURN_END = 6        # AutoTurnControlTurnEnd [s]
 # is 0.17-0.20 m/s^2 at 50-60 km/h (road_speed_limiter.py CAM_DECEL_MS2), so a
 # 1.2 curve starts far too late and the car reaches the turn fast. 20 = 0.20.
 DEFAULT_DECEL_RATE = 20
+# AutoNaviSpeedDecelRate 0 = 자동: the slope follows how this car really coasts,
+# from follow_learner's learned coast decel (CommaFollowLearn), averaged over
+# the 30-60 km/h bins where turns are approached, times AUTO_DECEL_FACTOR.
+# 12-01/12-02 drives (5100 s of foot-off coasting): median 0.28-0.38 m/s^2 at
+# 30-60 km/h, the learned bins 0.27-0.41. At the fixed 0.10 a 60 km/h approach
+# started 1.08 km out; the driver pressed the gas 51 times on 5 turns with the
+# car held at the cap (35-42 km/h), median 170 m before the turn point.
+# A slope near the real coast starts the slowdown where letting go of the
+# pedal brings the car to the target anyway (60 km/h: ~430 m, 50: ~270 m).
+# The factor stays under 1 so a weaker coast (gentle downhill) still arrives
+# close to the target; the car cannot brake, so steeper than the coast only
+# means arriving faster.
+AUTO_DECEL_FACTOR = 0.85
+AUTO_DECEL_BAND_KPH = (30., 60.)
+AUTO_DECEL_LIMITS = (0.15, 0.35)
+AUTO_DECEL_FALLBACK = 0.25   # no learned state yet
 # Intersection turns (left and right) slow to AutoTurnControlSpeedTurn, the
 # "회전 목표 속도" setting; 0 = no slowdown. The default is 15: a 90-degree
 # corner of ~10 m radius needs ~250-300 deg of wheel, and at the 300 torque cap
@@ -132,6 +148,26 @@ def calculate_current_speed(left_dist, safe_speed_kph, safe_time, safe_decel_rat
   else:
     speed_mps = math.sqrt(temp)
   return max(safe_speed_kph, min(250, speed_mps * 3.6))
+
+
+def auto_decel_rate(learn_json):
+  """Turn slowdown slope [m/s^2] from the CommaFollowLearn param (str/bytes/None).
+
+  Bins with too few samples use follow_accel_cap's default coast curve;
+  with none learned at all, AUTO_DECEL_FALLBACK.
+  """
+  from selfdrive.controls.lib.follow_accel_cap import COAST_BINS_KPH, default_coast_curve, read_follow_learn
+  if not learn_json:
+    return AUTO_DECEL_FALLBACK
+  curve, _ = read_follow_learn(learn_json)
+  if curve == default_coast_curve():
+    return AUTO_DECEL_FALLBACK   # nothing learned yet; the default curve is a guess
+  vals = [m for b, m in zip(COAST_BINS_KPH, curve)
+          if AUTO_DECEL_BAND_KPH[0] <= b <= AUTO_DECEL_BAND_KPH[1] and math.isfinite(m)]
+  if not vals:
+    return AUTO_DECEL_FALLBACK
+  rate = AUTO_DECEL_FACTOR * sum(vals) / len(vals)
+  return min(max(rate, AUTO_DECEL_LIMITS[0]), AUTO_DECEL_LIMITS[1])
 
 
 def _interp(x, xp, fp):
@@ -194,11 +230,12 @@ class AutoTurnControl:
     self.turn_last_dist = 0.
     self.turn_hold_m = 0.
 
-  def set_params(self, mode, speed_turn, turn_end, decel_rate):
+  def set_params(self, mode, speed_turn, turn_end, decel_rate, auto_decel=AUTO_DECEL_FALLBACK):
+    """decel_rate in 0.01 m/s^2; 0 or less = 자동 (auto_decel, see auto_decel_rate)."""
     self.autoTurnControl = int(mode)
     self.autoTurnControlSpeedTurn = int(speed_turn)
     self.autoTurnControlTurnEnd = int(turn_end)
-    self.autoNaviSpeedDecelRate = float(decel_rate) * 0.01
+    self.autoNaviSpeedDecelRate = float(decel_rate) * 0.01 if decel_rate > 0 else float(auto_decel)
 
   # ── packet ────────────────────────────────────────────────────────────────
   def update_tbt(self, apilot, now):
