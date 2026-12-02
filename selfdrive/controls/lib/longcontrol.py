@@ -13,6 +13,19 @@ LongCtrlState = car.CarControl.Actuators.LongControlState
 ACCEL_MIN_ISO = -3.5  # m/s^2
 ACCEL_MAX_ISO = 2.0  # m/s^2
 
+# Road speed cap (ATC turn / camera / section / bump, applyMaxSpeed): the
+# positive integrator is bled off once the car runs this far over it. The
+# integrator only unwinds through error * k_i, ~0.05/s at a 0.5 m/s error, so
+# a climb's wind-up kept the pedal on past the cap: 2026-12-02 01-58-39
+# 2556-2562 s, i 1.25, pedal 0.27 -> 0 over 7 s while the car went from the
+# cap to 8.5 km/h over it before the driver braked. The interceptor cannot
+# brake, so pedal off is all the controller can do. Under the margin the PID
+# is untouched (a gentle cap curve is tracked 1-1.5 km/h over with a light
+# pedal); the bleed grows with the excess so it does not toggle at the edge.
+SPEED_CAP_BLEED_MARGIN_KPH = 2.0
+SPEED_CAP_BLEED_FULL_KPH = 4.0
+SPEED_CAP_BLEED_RATE = (0.3, 1.5)   # integrator units per second at margin / full
+
 def long_control_state_trans(CP, active, long_control_state, v_ego, v_target,
                              v_target_future, brake_pressed, cruise_standstill,
                              stop_accel_boost_active=False):
@@ -43,6 +56,16 @@ def long_control_state_trans(CP, active, long_control_state, v_ego, v_target,
   return long_control_state
 
 
+def speed_cap_bleed_rate(gas_interceptor, v_ego, speed_cap, pid_i, launch_context_active=False):
+  """Integrator bleed [units/s] while the car runs over the road speed cap; 0 = none."""
+  if not gas_interceptor or speed_cap is None or launch_context_active or pid_i <= 0.:
+    return 0.
+  over_kph = (v_ego - speed_cap) * 3.6
+  if over_kph <= SPEED_CAP_BLEED_MARGIN_KPH:
+    return 0.
+  return interp(over_kph, [SPEED_CAP_BLEED_MARGIN_KPH, SPEED_CAP_BLEED_FULL_KPH], SPEED_CAP_BLEED_RATE)
+
+
 class LongControl:
   def __init__(self, CP):
     self.CP = CP
@@ -57,6 +80,7 @@ class LongControl:
     self.stop_accel_boost_final_accel = 0.0
     self.driver_launch_handoff_active = False
     self.driver_launch_handoff_shadow_accel = 0.0
+    self.speed_cap_bleed = 0.
 
   def reset(self, v_pid):
     """Reset PID controller and change setpoint"""
@@ -67,8 +91,13 @@ class LongControl:
              stop_accel_boost_active=False, stop_accel_boost_floor=0.0,
              driver_launch_handoff=False,
              stop_accel_boost_factor=STOP_ACCEL_BOOST_FACTOR,
-             stop_accel_boost_cap=LAUNCH_ACCEL_CAP):
-    """Update longitudinal control. This updates the state machine and runs a PID loop"""
+             stop_accel_boost_cap=LAUNCH_ACCEL_CAP,
+             speed_cap=None):
+    """Update longitudinal control. This updates the state machine and runs a PID loop.
+
+    speed_cap: the road speed cap in force now [m/s] (None = none); see
+    SPEED_CAP_BLEED_MARGIN_KPH.
+    """
     # Interp control trajectory
     speeds = long_plan.speeds
     if len(speeds) == CONTROL_N:
@@ -164,6 +193,11 @@ class LongControl:
         # 이 조건은 선행 차량이 없고(no lead), 데드존을 벗어난 양수 속도 오차가 있으며,
         # 목표값이 상승하는 상황을 전제로 하므로, 실제로 감속이 필요한 상황에서는 작동하지 않습니다.
         self.pid.i = max(self.pid.i, 0.0)
+
+      self.speed_cap_bleed = speed_cap_bleed_rate(
+        self.CP.enableGasInterceptor, CS.vEgo, speed_cap, self.pid.i, launch_context_active)
+      if self.speed_cap_bleed > 0.:
+        self.pid.i = max(0., self.pid.i - self.speed_cap_bleed * DT_CTRL)
 
       output_accel = self.pid.update(error_deadzone, speed=CS.vEgo, feedforward=a_target, freeze_integrator=freeze_integrator)
 

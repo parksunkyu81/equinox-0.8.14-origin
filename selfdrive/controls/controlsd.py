@@ -2157,7 +2157,9 @@ class Controls:
               self.stop_accel_boost_active, boost_floor_accel,
               self.stop_accel_boost_latch.driver_launch_handoff,
               stop_accel_boost_factor=self.stop_accel_boost_latch.boost_factor,
-              stop_accel_boost_cap=self.stop_accel_boost_latch.accel_cap)
+              stop_accel_boost_cap=self.stop_accel_boost_latch.accel_cap,
+              speed_cap=(self.speed_limit_coast_target_ms
+                         if self.speed_limit_coast_active else None))
             lead_one = self.sm['radarState'].leadOne
             radar_valid = bool(self.sm.valid['radarState'] and
                                len(self.sm['radarState'].radarErrors) == 0)
