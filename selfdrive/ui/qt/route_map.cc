@@ -481,7 +481,7 @@ public:
     std::vector<std::pair<int, QString>> order;
     for (const auto &c : count) order.emplace_back(c.second, c.first);
     std::sort(order.begin(), order.end(), [](const std::pair<int, QString> &a, const std::pair<int, QString> &b) { return a.first > b.first; });
-    const QFont f = label_font(26);
+    const QFont f = label_font(28);
     const QFontMetricsF fm(f);
     int used = 0;
     for (const auto &o : order) {
@@ -492,7 +492,7 @@ public:
       }
       const int mid = at[at.size() / 2];
       std::sort(at.begin(), at.end(), [mid](int a, int b) { return std::abs(a - mid) < std::abs(b - mid); });
-      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 34;
+      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 36;
       const QPointF shift[4] = {{-lw / 2, 16}, {-lw / 2, -16 - lh}, {18, -lh / 2}, {-lw - 18, -lh / 2}};
       bool done = false;
       for (int i : at) {
@@ -525,8 +525,8 @@ public:
       if (shown.size() >= 6) break;
       if (seen.count(c.name)) continue;
       if (std::any_of(shown.begin(), shown.end(), [&](const QPointF &u) { return std::hypot(u.x() - c.q.x(), u.y() - c.q.y()) < 85.; })) continue;
-      const QFont f = label_font(c.rank <= 1 ? 30 : 26);
-      const double lw = QFontMetricsF(f).horizontalAdvance(c.name) + 2, lh = 36;
+      const QFont f = label_font(c.rank <= 1 ? 33 : 29);
+      const double lw = QFontMetricsF(f).horizontalAdvance(c.name) + 2, lh = 40;
       const QPointF shift[5] = {{0, 0}, {0, -22}, {0, 22}, {-40, 0}, {40, 0}};
       for (const auto &sh : shift) {
         const QRectF b(c.q + sh - QPointF(lw / 2, lh / 2), QSizeF(lw, lh));
