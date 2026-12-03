@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <functional>
 #include <mutex>
 #include <map>
 #include <set>
@@ -71,6 +72,8 @@ constexpr float ZOOM_OFF_M = 40.f;       // the point moved this far on the rout
 constexpr float ZOOM_CAR_M = 60.f;       // the picture starts this far behind the car
 constexpr float ZOOM_CLOSER = 0.6f;      // made again closer in once the car is this far into it
 const QColor ZOOM_ORANGE(255, 140, 0);
+constexpr float ZOOM_DONG_STEP = 20.f;   // the car's 동 is looked up along the route this often
+const char *ZOOM_BADGE_TEXTS[4] = {"차선변경 중", "차선변경 끝", "오른쪽 차로로 ▶", "◀ 왼쪽 차로로"};
 
 bool inflate_blob(const uint8_t *src, size_t n, std::vector<uint8_t> &out) {
   out.resize(std::max<size_t>(n * 6, 4096));
@@ -156,6 +159,10 @@ struct View {
     const double dx = m.x() - cx, dy = m.y() - cy;
     return QPointF(px + (dx * ca - dy * sa) * scale, py - (dx * sa + dy * ca) * scale);
   }
+  QPointF px2m(const QPointF &q) const {
+    const double x = (q.x() - px) / scale, y = (py - q.y()) / scale;
+    return QPointF(cx + x * ca + y * sa, cy - x * sa + y * ca);
+  }
 };
 
 // The map file's index entries for a block of tiles.
@@ -176,6 +183,12 @@ struct Zoom {
   float back = 0.f;          // metres of route shown before the point
   std::vector<QPointF> px;   // box-local pixels
   std::vector<float> cum;    // metres along the route
+  // Position info (2026-12-03): the names on the picture take these boxes; the
+  // car's tag beside the arrow keeps off them and off the route line.
+  std::vector<QRectF> label_rects;
+  std::vector<QPointF> line_samples;   // the route drawn on the picture, every 6 px
+  float dong_s0 = 0.f;                 // the 동 under the route from dong_s0, every ZOOM_DONG_STEP m
+  std::vector<QString> dongs;
 };
 
 }  // namespace
@@ -216,6 +229,10 @@ struct RouteMapView::State {
   int zoom_bucket = -1;
   bool zoom_changing = false, zoom_changed = false;
   double zoom_attempt_ms = -1e12;
+  // The car's road · 동 tag on the zoomed view, drawn once per text.
+  QImage pill;
+  QString pill_text;
+  int pill_pick = 0;   // the spot it took last paint, tried first
 };
 
 namespace {
@@ -322,7 +339,8 @@ void render_overview(QPainter &p, const RouteData &r, const View &v, const QRect
   }
 }
 
-// zoom: wide roads only -- no buildings, no names.
+// zoom: wide roads only, no buildings; the names are collected but drawn by
+// zoom_labels.
 void render_background(QPainter &p, const RouteData &r, const View &v, const QSize &size,
                        std::vector<NamedRoad> &named, TileIndex &tiles, bool zoom = false) {
   // The box's extent in degrees, then the tiles under it.
@@ -393,7 +411,7 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
         memcpy(&name_i, &rb[pos + 1], 2);
         pos += 3;
         if (!read_pts(rb, pos, tx, ty, pts)) break;
-        const bool has_name = !zoom && cls <= 4 && name_i < names.size() && !names[name_i].isEmpty() && pts.size() > 1;
+        const bool has_name = cls <= 4 && name_i < names.size() && !names[name_i].isEmpty() && pts.size() > 1;
         if (cls > max_cls && !has_name) continue;
         QPolygonF poly;
         poly.reserve((int)pts.size());
@@ -530,6 +548,64 @@ std::vector<QString> dongs_at(const std::vector<QPointF> &lonlat) {
     }
     for (size_t k = 0; k < lonlat.size(); k++) {
       if (any && inside[k] && out[k].isEmpty()) out[k] = QString::fromUtf8(d + name_at, len);
+    }
+  }
+  return out;
+}
+
+// The 읍·면·동 areas whose bounds meet ll (x lon, y lat), rings in lon/lat.
+struct DongArea {
+  QString name;
+  std::vector<QPolygonF> rings;
+  bool contains(const QPointF &q) const {
+    int n = 0;
+    for (const auto &r : rings) n += r.containsPoint(q, Qt::OddEvenFill);
+    return n % 2 == 1;
+  }
+};
+std::vector<DongArea> dong_areas(const QRectF &ll) {
+  std::vector<DongArea> out;
+  QFile file(DONGS_FILE);
+  if (!file.open(QIODevice::ReadOnly)) return out;
+  const QByteArray b = file.readAll();
+  const char *d = b.constData();
+  const int size = b.size();
+  if (size < 8 || memcmp(d, "DNG1", 4) != 0) return out;
+  uint32_t n;
+  memcpy(&n, d + 4, 4);
+  int pos = 8;
+  for (uint32_t i = 0; i < n && pos + 2 <= size; i++) {
+    const int len = (uint8_t)d[pos + 1];
+    const int name_at = pos + 2;
+    pos = name_at + len;
+    if (pos + 18 > size) break;
+    float bb[4];
+    uint16_t nrings;
+    memcpy(bb, d + pos, 16);
+    memcpy(&nrings, d + pos + 16, 2);
+    pos += 18;
+    const bool meets = bb[2] >= ll.left() && bb[0] <= ll.right() && bb[3] >= ll.top() && bb[1] <= ll.bottom();
+    DongArea a;
+    for (int r = 0; r < nrings && pos + 4 <= size; r++) {
+      uint32_t np;
+      memcpy(&np, d + pos, 4);
+      pos += 4;
+      if (pos + 8 * (int64_t)np > size) return out;
+      if (meets) {
+        QPolygonF ring;
+        ring.reserve((int)np);
+        for (uint32_t k = 0; k < np; k++) {
+          float xy[2];
+          memcpy(xy, d + pos + 8 * k, 8);
+          ring << QPointF(xy[0], xy[1]);
+        }
+        a.rings.push_back(std::move(ring));
+      }
+      pos += 8 * np;
+    }
+    if (meets && !a.rings.empty()) {
+      a.name = QString::fromUtf8(d + name_at, len);
+      out.push_back(std::move(a));
     }
   }
   return out;
@@ -706,6 +782,130 @@ public:
     }
   }
 
+  // ---- The zoomed-in view's names (2026-12-03, on request: where the car is
+  // and what is around it, none overlapping). Order of claim: the badge, the
+  // roads, the 동, the places; whatever finds no free spot is left out.
+  void reserve(const QRectF &b) { taken.push_back(b); }
+  const std::vector<QRectF> &rects() const { return taken; }
+
+  // Up to four named roads, the car's own left to its tag: on the road or just
+  // beside it, about 170 px from the point (on the junction they cover it).
+  void zoom_roads(const std::vector<NamedRoad> &named, const QString &own, const QPointF &point) {
+    std::map<QString, std::pair<int, std::vector<QPointF>>> by_name;   // best class, sample points
+    for (const auto &nr : named) {
+      if (nr.name == own) continue;
+      auto &e = by_name.emplace(nr.name, std::make_pair(9, std::vector<QPointF>())).first->second;
+      e.first = std::min(e.first, nr.cls);
+      for (int i = 0; i + 1 < nr.poly.size(); i++) {
+        const QPointF a = nr.poly[i], d = nr.poly[i + 1] - a;
+        const int k = std::max(1, (int)(std::hypot(d.x(), d.y()) / 10.));
+        for (int j = 0; j < k; j++) e.second.push_back(a + d * ((double)j / k));
+      }
+    }
+    std::vector<std::pair<int, QString>> order;
+    for (const auto &e : by_name) order.emplace_back(e.second.first, e.first);
+    std::sort(order.begin(), order.end());
+    const QFont f = label_font(28);
+    const QFontMetricsF fm(f);
+    int used = 0;
+    for (const auto &o : order) {
+      if (used >= 4) break;
+      std::vector<QPointF> at = by_name[o.second].second;
+      std::sort(at.begin(), at.end(), [&](const QPointF &a, const QPointF &b) {
+        return std::abs(std::hypot(a.x() - point.x(), a.y() - point.y()) - 170.) <
+               std::abs(std::hypot(b.x() - point.x(), b.y() - point.y()) - 170.);
+      });
+      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 36;
+      bool done = false;
+      for (const auto &q : at) {
+        for (double dy : {0., -36., 36.}) {
+          const QRectF b(q.x() - lw / 2, q.y() + dy - lh / 2, lw, lh);
+          if (!free(b, 4)) continue;
+          text(b, o.second, f, QColor(255, 214, 120));
+          done = true;
+          break;
+        }
+        if (done) break;
+      }
+      used += done;
+    }
+  }
+
+  // Up to four 동, each inside its own boundary, the most of it in view first.
+  void zoom_dongs(const std::vector<DongArea> &areas, const std::function<QPointF(const QPointF &)> &ll2px,
+                  std::set<QString> &seen) {
+    struct In { size_t n; QString name; std::vector<QPointF> pts; };
+    std::vector<In> ins;
+    for (const auto &a : areas) {
+      DongArea px;
+      for (const auto &r : a.rings) {
+        QPolygonF q;
+        q.reserve(r.size());
+        for (const auto &pt : r) q << ll2px(pt);
+        px.rings.push_back(std::move(q));
+      }
+      In in{0, a.name, {}};
+      for (int x = 20; x < w - 20; x += 12) {
+        for (int y = 20; y < h - STRIP_H - 16; y += 12) {
+          if (px.contains(QPointF(x, y))) in.pts.emplace_back(x, y);
+        }
+      }
+      in.n = in.pts.size();
+      if (in.n >= 30) ins.push_back(std::move(in));   // a sliver of it: no name
+    }
+    std::sort(ins.begin(), ins.end(), [](const In &a, const In &b) { return a.n > b.n; });
+    const QFont f = label_font(28);
+    const QFontMetricsF fm(f);
+    int used = 0;
+    for (auto &in : ins) {
+      if (used >= 4) break;
+      QPointF mid(0, 0);
+      for (const auto &q : in.pts) mid += q;
+      mid /= (double)in.n;
+      std::sort(in.pts.begin(), in.pts.end(), [&](const QPointF &a, const QPointF &b) {
+        return std::hypot(a.x() - mid.x(), a.y() - mid.y()) < std::hypot(b.x() - mid.x(), b.y() - mid.y());
+      });
+      const double lw = fm.horizontalAdvance(in.name) + 2, lh = 38;
+      for (const auto &q : in.pts) {
+        const QRectF b(q.x() - lw / 2, q.y() - lh / 2, lw, lh);
+        if (!free(b, 6)) continue;
+        text(b, in.name, f, QColor(190, 196, 206));
+        seen.insert(in.name);
+        used++;
+        break;
+      }
+    }
+  }
+
+  // Up to three places in view that no 동 name already says (역삼동 beside 역삼1동).
+  void zoom_places(const std::vector<Place> &all, const View &v, const std::set<QString> &seen) {
+    std::vector<const Place *> cands;
+    for (const auto &pl : all) {
+      const QPointF q = v.m2px(pl.m);
+      if (q.x() < 0 || q.x() > w || q.y() < 0 || q.y() > h - STRIP_H) continue;
+      QString base = pl.name;
+      if (base.endsWith(QString::fromUtf8("동")) && base.size() > 2) base.chop(1);
+      if (std::any_of(seen.begin(), seen.end(), [&](const QString &s) { return s.startsWith(base); })) continue;
+      cands.push_back(&pl);
+    }
+    std::sort(cands.begin(), cands.end(), [](const Place *a, const Place *b) { return a->rank < b->rank; });
+    const QFont f = label_font(26);
+    const QFontMetricsF fm(f);
+    int used = 0;
+    for (const Place *pl : cands) {
+      if (used >= 3) break;
+      const QPointF q = v.m2px(pl->m);
+      const double lw = fm.horizontalAdvance(pl->name) + 2, lh = 36;
+      for (double dy : {0., -26., 26., -52., 52.}) {
+        const QRectF b(q.x() - lw / 2, q.y() + dy - lh / 2, lw, lh);
+        if (!free(b, 6)) continue;
+        text(b, pl->name, f, QColor(235, 240, 246));
+        used++;
+        break;
+      }
+    }
+  }
+
 private:
   static constexpr double TAG_NAME_W = 300.;
 
@@ -867,7 +1067,7 @@ void round_corners(QImage &img, QImage &mask) {
 // route from back before the point to ZOOM_FWD after it. It does not follow the
 // car: made again only a few times, closer in, as the car comes up to the point.
 void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uint32_t version, float s_pt,
-                float back, bool fork, bool right) {
+                float back, bool fork, bool right, QString own_road) {
   const RouteData &r = st->route;   // written only by build_layer, which busy keeps out
   if (r.version != version || r.xy.size() < 2) {
     st->busy = false;
@@ -938,6 +1138,61 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
     p.setPen(QPen(Qt::white, 3));
     p.setBrush(ZOOM_ORANGE);
     p.drawEllipse(v.m2px(pt), 15, 15);
+
+    // Position info: the roads, 동 and places around, none overlapping
+    // (draw_zoom puts the car's own road · 동 beside the arrow).
+    {
+      const QPointF pt_px = v.m2px(pt);
+      Labels labels(p, size, line);
+      labels.reserve(QRectF(pt_px.x() - 18, pt_px.y() - 18, 36, 36));
+      // The badge's corner (draw_zoom), at its widest text.
+      double bw = 0;
+      const QFontMetricsF bfm(label_font(30));
+      for (const char *t : ZOOM_BADGE_TEXTS) bw = std::max(bw, bfm.horizontalAdvance(QString::fromUtf8(t)) + 44);
+      QRectF badge(14, 14, bw, 52);
+      for (const auto &q : m) {
+        if (badge.adjusted(-20, -20, 20, 20).contains(v.m2px(q))) {
+          badge.moveRight(size.width() - 14);
+          break;
+        }
+      }
+      labels.reserve(badge.adjusted(-4, -4, 4, 4));
+      labels.zoom_roads(named, own_road, pt_px);
+      // The picture's extent, in metres and in lon/lat.
+      QRectF mbox;
+      for (const QPointF &c : {QPointF(0, 0), QPointF(size.width(), 0), QPointF(0, size.height()),
+                               QPointF(size.width(), size.height())}) {
+        const QPointF q = v.px2m(c);
+        mbox = mbox.isNull() ? QRectF(q, QSizeF(1e-6, 1e-6)) : mbox.united(QRectF(q, QSizeF(1e-6, 1e-6)));
+      }
+      auto m2ll = [&](const QPointF &q) { return QPointF(r.lon0 + q.x() / r.kx, r.lat0 + q.y() / M_PER_DEG); };
+      const std::vector<DongArea> areas = dong_areas(QRectF(m2ll(mbox.topLeft()), m2ll(mbox.bottomRight())).normalized());
+      std::set<QString> seen;
+      labels.zoom_dongs(areas, [&](const QPointF &ll) {
+        return v.m2px(QPointF((ll.x() - r.lon0) * r.kx, (ll.y() - r.lat0) * M_PER_DEG));
+      }, seen);
+      labels.zoom_places(load_places(r, mbox), v, seen);
+      z.label_rects = labels.rects();
+      // The car's 동 along the stretch, for its tag.
+      z.dong_s0 = s0;
+      for (float s = s0; s <= s1 + ZOOM_DONG_STEP; s += ZOOM_DONG_STEP) {
+        const QPointF ll = m2ll(point_at(r.xy, r.cum, std::min(s, s1)));
+        QString name;
+        for (const auto &area : areas) {
+          if (area.contains(ll)) {
+            name = area.name;
+            break;
+          }
+        }
+        z.dongs.push_back(name);
+      }
+      for (int i = 0; i + 1 < line.size(); i++) {
+        const QPointF seg = line[i + 1] - line[i];
+        const int k = std::max(1, (int)(std::hypot(seg.x(), seg.y()) / 6.));
+        for (int j = 0; j < k; j++) z.line_samples.push_back(line[i] + seg * ((double)j / k));
+      }
+    }
+
     const int w = size.width(), h = size.height();
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(10, 12, 16, 215));
@@ -960,7 +1215,8 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
 
 // The zoomed-in view, from its one picture: the driven part, the badge and the
 // distance are redrawn every 10 m, the arrow every paint. False: not ready.
-bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t version, float s, float dist) {
+bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t version, float s, float dist,
+               const QString &road) {
   const RouteZoomTracker &tr = st.tracker;
   Zoom &z = st.zoom;
   if (z.base.isNull() || z.id != tr.id || z.version != version || z.base.size() != box.size()) return false;
@@ -1013,6 +1269,63 @@ bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t 
   const int k = index_at(z.cum, sc);
   const QPointF c = point_at(z.px, z.cum, sc) + QPointF(box.topLeft()), d = z.px[k + 1] - z.px[k];
   const double ang = std::atan2(d.x(), -d.y()), ca = std::cos(ang), sa = std::sin(ang);
+
+  // Where the car is: road · 동 beside the arrow, in the first spot off the
+  // route, the names and the box edges (the last paint's spot first, so it does
+  // not hop sides); no such spot: the first one anyway.
+  {
+    const int di = z.dongs.empty() ? -1
+                 : std::clamp((int)std::lround((sc - z.dong_s0) / ZOOM_DONG_STEP), 0, (int)z.dongs.size() - 1);
+    const QString dong = di < 0 ? QString() : z.dongs[di];
+    const QString here = road.isEmpty() ? dong : dong.isEmpty() ? road : road + QString::fromUtf8(" · ") + dong;
+    if (here.isEmpty()) {
+      st.pill_text.clear();
+    } else {
+      if (here != st.pill_text || st.pill.isNull()) {
+        st.pill_text = here;
+        const QFont f = label_font(28);
+        const QFontMetricsF fm(f);
+        const QString shown = fm.elidedText(here, Qt::ElideRight, box.width() / 2. - 70);
+        st.pill = QImage(QSize((int)std::ceil(fm.horizontalAdvance(shown)) + 32, 46), QImage::Format_ARGB32_Premultiplied);
+        st.pill.fill(Qt::transparent);
+        QPainter pp(&st.pill);
+        pp.setRenderHint(QPainter::Antialiasing);
+        pp.setPen(QPen(QColor(255, 210, 0), 3));
+        pp.setBrush(QColor(12, 15, 20, 235));
+        pp.drawRoundedRect(QRectF(1.5, 1.5, st.pill.width() - 3, st.pill.height() - 3), 12, 12);
+        pp.setFont(f);
+        pp.setPen(Qt::white);
+        pp.drawText(QRectF(0, 0, st.pill.width(), st.pill.height()), Qt::AlignCenter, shown);
+      }
+      const QPointF cl = c - QPointF(box.topLeft());
+      const double pw = st.pill.width(), ph = st.pill.height();
+      static constexpr double DY[5] = {0., -44., 44., -88., 88.};
+      auto spot = [&](int i) {
+        const double side = i % 2 == 0 ? 1. : -1., dy = DY[i / 2];
+        return QRectF(side > 0 ? cl.x() + 42 : cl.x() - 42 - pw, cl.y() - ph / 2 + dy, pw, ph);
+      };
+      auto clear_at = [&](const QRectF &b) {
+        if (b.left() < 6 || b.top() < 6 || b.right() > box.width() - 6 || b.bottom() > box.height() - STRIP_H - 4) return false;
+        const QRectF g = b.adjusted(-4, -4, 4, 4);
+        for (const auto &t : z.label_rects) {
+          if (g.intersects(t)) return false;
+        }
+        const QRectF band = b.adjusted(-10, -10, 10, 10);
+        for (const auto &q : z.line_samples) {
+          if (band.contains(q)) return false;
+        }
+        return true;
+      };
+      int pick = -1;
+      if (st.pill_pick >= 0 && st.pill_pick < 10 && clear_at(spot(st.pill_pick))) pick = st.pill_pick;
+      for (int i = 0; i < 10 && pick < 0; i++) {
+        if (clear_at(spot(i))) pick = i;
+      }
+      if (pick >= 0) st.pill_pick = pick;
+      p.drawImage(spot(pick < 0 ? 0 : pick).topLeft() + QPointF(box.topLeft()), st.pill);
+    }
+  }
+
   const QPointF tri[4] = {{0, -30}, {19.5, 21}, {0, 10.5}, {-19.5, 21}};
   QPolygonF arrow;
   for (const auto &q : tri) arrow << c + QPointF(q.x() * ca - q.y() * sa, q.x() * sa + q.y() * ca);
@@ -1115,14 +1428,16 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     if (!have && built == version && !st.busy && now_ms - st.zoom_attempt_ms > wait_ms) {
       st.zoom_attempt_ms = now_ms;
       st.busy = true;
-      std::thread(build_zoom, st_, box.size(), tr.id, version, s_pt, back, tr.fork, tr.right).detach();
+      std::thread(build_zoom, st_, box.size(), tr.id, version, s_pt, back, tr.fork, tr.right,
+                  QString::fromUtf8(nda.getPosRoadName().cStr()).trimmed()).detach();
     }
   } else if (!tr.show && !st.zoom.base.isNull() && (st.zoom.id != tr.id || !tr.known())) {
     st.zoom = Zoom();   // the instruction is over: give the memory back
     st.zoom_composite = QImage();
   }
   // Past the point, or the instruction over (dist is then the next one's): 0 m.
-  if (tr.show && draw_zoom(p, box, st, version, car_s, tr.lingering() ? 0.f : std::max(dist, 0.f))) {
+  if (tr.show && draw_zoom(p, box, st, version, car_s, tr.lingering() ? 0.f : std::max(dist, 0.f),
+                          QString::fromUtf8(nda.getPosRoadName().cStr()).trimmed())) {
     p.restore();
     return;
   }
