@@ -11,6 +11,8 @@
 // route on a worker thread. A paint then blits that image, re-tints the driven
 // part only when it has grown by a few pixels, and draws the car arrow and the
 // progress bar. Without the map files the route is drawn on a plain background.
+// A route too long for the tiles (MAX_TILES) is drawn on overview_kr.bin
+// instead: Korea's land, 시·도 borders and main roads (2026-12-03).
 //
 // Names (2026-12-02): start / destination tags, the route's roads and the places
 // around it are part of the layer. Place names come from places_kr.bin beside

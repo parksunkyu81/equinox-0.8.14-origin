@@ -35,9 +35,12 @@ const char *PLACES_FILE = "/data/media/0/minimap/places_kr.bin";
 // 읍·면·동 boundaries (tools/route_map/build_dongs_db.py), for the start and
 // destination tags.
 const char *DONGS_FILE = "/data/media/0/minimap/dongs_kr.bin";
+// All of Korea, coarse (tools/route_map/build_overview_db.py), under routes too
+// long for the tiles (MAX_TILES).
+const char *OVERVIEW_FILE = "/data/media/0/minimap/overview_kr.bin";
 constexpr double TILE = 0.01;            // degrees, as in build_minimap_db.py
 constexpr double M_PER_DEG = 111320.0;   // as selfdrive/route_map.py
-constexpr int MAX_TILES = 2500;          // a longer route draws without the map
+constexpr int MAX_TILES = 2500;          // a longer route draws on the overview instead
 constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 114;   // the bottom strip holds the bar
 // Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
 // what drawTileText fits), over a 30 px bar (on request).
@@ -48,6 +51,8 @@ constexpr int RADIUS = 18;
 
 const QColor BG(18, 22, 28);
 const QColor BLD(60, 66, 76, 120);
+const QColor LAND(60, 68, 82);           // overview: land over the BG sea
+const QColor BORDER(105, 112, 126);      // overview: 시·도 borders
 const QColor ROUTE_AHEAD(40, 170, 255);
 const QColor ROUTE_DONE(60, 220, 120);
 // OSM class (0 motorway .. 6 service) -> colour and width at this overview scale.
@@ -223,6 +228,100 @@ struct NamedRoad {
   QRectF box;
 };
 
+// ---- All of Korea for routes too long for the tiles (2026-12-03: a Seoul ->
+// Busan route sat on a bare dark box). OVERVIEW_FILE, from
+// tools/route_map/build_overview_db.py: land rings from the OSM coastlines, the
+// 시·도 borders and the motorway / trunk / primary roads, lon/lat f32. Read once.
+struct Overview {
+  struct Item {
+    QRectF bounds;              // lon/lat
+    std::vector<QPointF> pts;   // lon/lat
+  };
+  std::vector<Item> kinds[5];   // land, borders, motorway, trunk, primary
+  bool ok = false;
+};
+
+const Overview &overview() {
+  static const Overview ov = [] {
+    Overview o;
+    QFile f(OVERVIEW_FILE);
+    if (!f.open(QIODevice::ReadOnly)) return o;
+    const QByteArray b = f.readAll();
+    const char *d = b.constData();
+    const size_t n = b.size();
+    if (n < 8 || memcmp(d, "OVW1", 4) != 0) return o;
+    uint32_t sections;
+    memcpy(&sections, d + 4, 4);
+    size_t pos = 8;
+    for (uint32_t s = 0; s < sections && pos + 5 <= n; s++) {
+      const uint8_t kind = (uint8_t)d[pos];
+      uint32_t count;
+      memcpy(&count, d + pos + 1, 4);
+      pos += 5;
+      for (uint32_t i = 0; i < count && pos + 4 <= n; i++) {
+        uint32_t m;
+        memcpy(&m, d + pos, 4);
+        pos += 4;
+        if (pos + 8ull * m > n) return Overview();
+        Overview::Item it;
+        it.pts.resize(m);
+        float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+        for (uint32_t k = 0; k < m; k++) {
+          float xy[2];
+          memcpy(xy, d + pos + 8ull * k, 8);
+          it.pts[k] = QPointF(xy[0], xy[1]);
+          x0 = std::min(x0, xy[0]); x1 = std::max(x1, xy[0]);
+          y0 = std::min(y0, xy[1]); y1 = std::max(y1, xy[1]);
+        }
+        pos += 8ull * m;
+        it.bounds = QRectF(QPointF(x0, y0), QPointF(x1, y1));
+        if (kind < 5) o.kinds[kind].push_back(std::move(it));
+      }
+    }
+    o.ok = true;
+    return o;
+  }();
+  return ov;
+}
+
+// North-up only (the overview view), the box's lon/lat extent given.
+void render_overview(QPainter &p, const RouteData &r, const View &v, const QRectF &extent) {
+  const Overview &ov = overview();
+  if (!ov.ok) return;
+  auto to_px = [&](const QPointF &ll) {
+    return v.m2px(QPointF((ll.x() - r.lon0) * r.kx, (ll.y() - r.lat0) * M_PER_DEG));
+  };
+  auto visible = [&](const Overview::Item &it) {
+    return it.bounds.right() >= extent.left() && it.bounds.left() <= extent.right() &&
+           it.bounds.bottom() >= extent.top() && it.bounds.top() <= extent.bottom();
+  };
+  auto poly_of = [&](const Overview::Item &it) {
+    QPolygonF poly;
+    poly.reserve((int)it.pts.size());
+    for (const auto &ll : it.pts) poly << to_px(ll);
+    return poly;
+  };
+  QPainterPath land;
+  land.setFillRule(Qt::OddEvenFill);
+  for (const auto &it : ov.kinds[0]) {
+    if (visible(it)) land.addPolygon(poly_of(it));
+  }
+  p.fillPath(land, LAND);
+  p.setBrush(Qt::NoBrush);
+  p.setPen(QPen(BORDER, 1.5, Qt::DashLine));
+  for (const auto &it : ov.kinds[1]) {
+    if (visible(it)) p.drawPolyline(poly_of(it));
+  }
+  // Primary roads only while they are not a tangle: under ~250 m a pixel.
+  const bool primary = 1.0 / v.scale < 250.0;
+  for (int cls = primary ? 2 : 1; cls >= 0; cls--) {
+    p.setPen(QPen(ROAD_COL[cls], cls == 0 ? 2.5 : cls == 1 ? 1.8 : 1.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    for (const auto &it : ov.kinds[2 + cls]) {
+      if (visible(it)) p.drawPolyline(poly_of(it));
+    }
+  }
+}
+
 // zoom: wide roads only -- no buildings, no names.
 void render_background(QPainter &p, const RouteData &r, const View &v, const QSize &size,
                        std::vector<NamedRoad> &named, TileIndex &tiles, bool zoom = false) {
@@ -233,7 +332,10 @@ void render_background(QPainter &p, const RouteData &r, const View &v, const QSi
   const double lat_a = r.lat0 + (v.cy - half_h) / M_PER_DEG, lat_b = r.lat0 + (v.cy + half_h) / M_PER_DEG;
   const int tx0 = (int)std::floor(lon_a / TILE), tx1 = (int)std::floor(lon_b / TILE);
   const int ty0 = (int)std::floor(lat_a / TILE), ty1 = (int)std::floor(lat_b / TILE);
-  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > MAX_TILES) return;
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) > MAX_TILES) {
+    if (!zoom) render_overview(p, r, v, QRectF(QPointF(lon_a, lat_a), QPointF(lon_b, lat_b)));
+    return;
+  }
 
   // Kept for the zoomed views of the same route: the whole index is 1.3 MB.
   if (!tiles.covers(tx0, tx1, ty0, ty1)) {
