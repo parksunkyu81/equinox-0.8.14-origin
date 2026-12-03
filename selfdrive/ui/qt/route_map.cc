@@ -805,7 +805,7 @@ public:
     std::vector<std::pair<int, QString>> order;
     for (const auto &e : by_name) order.emplace_back(e.second.first, e.first);
     std::sort(order.begin(), order.end());
-    const QFont f = label_font(28);
+    const QFont f = label_font(31);
     const QFontMetricsF fm(f);
     int used = 0;
     for (const auto &o : order) {
@@ -815,10 +815,10 @@ public:
         return std::abs(std::hypot(a.x() - point.x(), a.y() - point.y()) - 170.) <
                std::abs(std::hypot(b.x() - point.x(), b.y() - point.y()) - 170.);
       });
-      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 36;
+      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 40;
       bool done = false;
       for (const auto &q : at) {
-        for (double dy : {0., -36., 36.}) {
+        for (double dy : {0., -40., 40.}) {
           const QRectF b(q.x() - lw / 2, q.y() + dy - lh / 2, lw, lh);
           if (!free(b, 4)) continue;
           text(b, o.second, f, QColor(255, 214, 120));
@@ -854,7 +854,7 @@ public:
       if (in.n >= 30) ins.push_back(std::move(in));   // a sliver of it: no name
     }
     std::sort(ins.begin(), ins.end(), [](const In &a, const In &b) { return a.n > b.n; });
-    const QFont f = label_font(28);
+    const QFont f = label_font(31);
     const QFontMetricsF fm(f);
     int used = 0;
     for (auto &in : ins) {
@@ -865,7 +865,7 @@ public:
       std::sort(in.pts.begin(), in.pts.end(), [&](const QPointF &a, const QPointF &b) {
         return std::hypot(a.x() - mid.x(), a.y() - mid.y()) < std::hypot(b.x() - mid.x(), b.y() - mid.y());
       });
-      const double lw = fm.horizontalAdvance(in.name) + 2, lh = 38;
+      const double lw = fm.horizontalAdvance(in.name) + 2, lh = 42;
       for (const auto &q : in.pts) {
         const QRectF b(q.x() - lw / 2, q.y() - lh / 2, lw, lh);
         if (!free(b, 6)) continue;
@@ -889,14 +889,14 @@ public:
       cands.push_back(&pl);
     }
     std::sort(cands.begin(), cands.end(), [](const Place *a, const Place *b) { return a->rank < b->rank; });
-    const QFont f = label_font(26);
+    const QFont f = label_font(29);
     const QFontMetricsF fm(f);
     int used = 0;
     for (const Place *pl : cands) {
       if (used >= 3) break;
       const QPointF q = v.m2px(pl->m);
-      const double lw = fm.horizontalAdvance(pl->name) + 2, lh = 36;
-      for (double dy : {0., -26., 26., -52., 52.}) {
+      const double lw = fm.horizontalAdvance(pl->name) + 2, lh = 40;
+      for (double dy : {0., -29., 29., -57., 57.}) {
         const QRectF b(q.x() - lw / 2, q.y() + dy - lh / 2, lw, lh);
         if (!free(b, 6)) continue;
         text(b, pl->name, f, QColor(235, 240, 246));
@@ -1283,10 +1283,10 @@ bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t 
     } else {
       if (here != st.pill_text || st.pill.isNull()) {
         st.pill_text = here;
-        const QFont f = label_font(28);
+        const QFont f = label_font(31);
         const QFontMetricsF fm(f);
         const QString shown = fm.elidedText(here, Qt::ElideRight, box.width() / 2. - 70);
-        st.pill = QImage(QSize((int)std::ceil(fm.horizontalAdvance(shown)) + 32, 46), QImage::Format_ARGB32_Premultiplied);
+        st.pill = QImage(QSize((int)std::ceil(fm.horizontalAdvance(shown)) + 35, 50), QImage::Format_ARGB32_Premultiplied);
         st.pill.fill(Qt::transparent);
         QPainter pp(&st.pill);
         pp.setRenderHint(QPainter::Antialiasing);
@@ -1299,7 +1299,7 @@ bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t 
       }
       const QPointF cl = c - QPointF(box.topLeft());
       const double pw = st.pill.width(), ph = st.pill.height();
-      static constexpr double DY[5] = {0., -44., 44., -88., 88.};
+      static constexpr double DY[5] = {0., -48., 48., -96., 96.};
       auto spot = [&](int i) {
         const double side = i % 2 == 0 ? 1. : -1., dy = DY[i / 2];
         return QRectF(side > 0 ? cl.x() + 42 : cl.x() - 42 - pw, cl.y() - ph / 2 + dy, pw, ph);
