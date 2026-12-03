@@ -3617,8 +3617,10 @@ static void drawShadowText(QPainter &p, qreal x, qreal y, const QString &text,
 // 2026-12-03 (on request): 210 px tall instead of 300, every font the same.
 // The turn icon and its distance fill a left column; beside them three rows:
 //   1  the guidance text
-//   2  arrival time, the distance left at the right end ("12.5분" dropped: it
-//      did not fit beside the km at 56 px)
+//   2  arrival time ("12.5분" dropped: it did not fit beside the km at 56 px;
+//      later the km too, on request: beside it the time lost its "도착" at any
+//      distance and its minutes from 100 km up. The route map's strip shows
+//      the km.)
 //   3  the camera description (green tag), else the road name
 // A camera description too long for one row (19 of the 69, e.g. 어린이 보호구역
 // (스쿨존 시작 구간)) wraps onto rows 2-3 and hides row 2 while it is shown.
@@ -3714,7 +3716,14 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     if (dist > 0) {
       const QString d = dist < 1000 ? QString("%1 m").arg(dist)
                                     : QString("%1 km").arg(dist / 1000.0, 0, 'f', 1);
-      configFont(p, "Open Sans", 52, "Bold");
+      // 52 px, smaller until it fits the column: "31.9 km" (a far fork on a
+      // highway) ran 15 px past each side onto the road name (2026-12-03).
+      int dist_px = 52;
+      for (; dist_px > 34; dist_px -= 2) {
+        configFont(p, "Open Sans", dist_px, "Bold");
+        if (QFontMetricsF(p.font()).horizontalAdvance(d) <= COL_W - 10) break;
+      }
+      configFont(p, "Open Sans", dist_px, "Bold");
       drawShadowText(p, col_cx, dist_base, d, white, true);
     }
   }
@@ -3747,16 +3756,12 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     drawShadowText(p, tx, row3_base, QFontMetricsF(p.font()).elidedText(road, Qt::ElideRight, avail), white, false);
   }
 
-  // row 2: arrival time, distance left at the right end
+  // row 2: arrival time
   if (!two_line_tag) {
     configFont(p, "Open Sans", 56, "Bold");
-    const QFontMetricsF fm(p.font());
-    const QString km = QString("%1km").arg(go_dist / 1000.0, 0, 'f', 1);
-    const qreal km_w = fm.horizontalAdvance(km);
-    drawShadowText(p, tr - km_w, row2_base, km, white, false);
     const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
     drawShadowText(p, tx, row2_base,
-                   fm.elidedText(eta.toString("HH:mm") + " 도착", Qt::ElideRight, avail - km_w - 24),
+                   QFontMetricsF(p.font()).elidedText(eta.toString("HH:mm") + " 도착", Qt::ElideRight, avail),
                    white, false);
   }
 
