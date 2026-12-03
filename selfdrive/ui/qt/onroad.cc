@@ -1559,8 +1559,11 @@ static QString ndaSafetyLabel(int cam_type) {
 // light moved over the 페달 신호 tile (drawThermal), the route map sits right
 // on top of the box (drawRouteMap) and the box took the map's width and edges,
 // x 1211..1859 on the 1880 px HUD.
+//
+// 2026-12-03 (on request): 300 -> 210 tall, the fonts unchanged; drawTurnInfo
+// puts its text in three rows beside the turn icon instead of under it.
 RightColumnLayout rightColumnLayout(int w, int h) {
-  constexpr int BOX_H = 300;
+  constexpr int BOX_H = 210;
   constexpr int INFO_CLEAR = 50 - BOTTOM_ROW_DROP;
   RightColumnLayout l;
   l.turn_box = QRect(w - RIGHT_COLUMN_MARGIN - RIGHT_COLUMN_W, h - 10 - BOX_H - INFO_CLEAR,
@@ -3605,12 +3608,39 @@ static void drawShadowText(QPainter &p, qreal x, qreal y, const QString &text,
 }
 
 // AutoTurnControl turn-info box: carrot hud_renderer.py _draw_turn_info_hud()
-// (carrot-wip 77dd3335): carrot's contents and offsets in its bottom-right
-// corner, the box narrowed from 790 to 639 (see rightColumnLayout).
+// (carrot-wip 77dd3335), on carrot's fonts a step up (2026-11-24).
 // Data: road_speed_limiter.py -> roadLimitSpeed.
 // Differences: the ATC backdrop is drawn only while ATC acts ("none" is
 // truthy in carrot and paints it solid green even with ATC off), and a
 // cancelled fork is grey. Shown only while a route is being guided, like carrot.
+//
+// 2026-12-03 (on request): 210 px tall instead of 300, every font the same.
+// The turn icon and its distance fill a left column; beside them three rows:
+//   1  the guidance text
+//   2  arrival time, the distance left at the right end ("12.5분" dropped: it
+//      did not fit beside the km at 56 px)
+//   3  the camera description (green tag), else the road name
+// A camera description too long for one row (19 of the 69, e.g. 어린이 보호구역
+// (스쿨존 시작 구간)) wraps onto rows 2-3 and hides row 2 while it is shown.
+// Rows are placed on the glyphs' ink, not the font's line height: three
+// line heights (68 + 73 + 68) are more than the box.
+
+// Splits text into at most two lines no wider than avail, breaking at a space
+// or before '(' where one is in reach, else between any two characters
+// (Hangul breaks anywhere). The second line is elided if it still does not fit.
+static QStringList wrapTwoLines(const QFontMetricsF &fm, const QString &text, qreal avail) {
+  if (fm.horizontalAdvance(text) <= avail) return {text};
+  int fit = 1;
+  while (fit < text.size() && fm.horizontalAdvance(text.left(fit + 1)) <= avail) fit++;
+  int cut = fit;
+  for (int i = fit; i > fit / 2; i--) {
+    if (i < text.size() && (text[i] == ' ' || text[i] == '(')) { cut = i; break; }
+  }
+  const QString first = text.left(cut).trimmed();
+  const QString rest = text.mid(cut).trimmed();
+  return {first, fm.elidedText(rest, Qt::ElideRight, avail)};
+}
+
 void NvgWindow::drawTurnInfo(QPainter &p) {
   const SubMaster &sm = *(uiState()->sm);
   if (!ndaFresh(sm)) return;   // road_speed_limiter not publishing: never show a frozen box
@@ -3620,15 +3650,23 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   if (!(go_dist > 0 && go_time > 0)) return;
 
   if (width() < 1200) return;                   // carrot skips narrow screens too
-  // carrot's corner (rightColumnLayout): 648 wide, 21 px off the right edge
-  // and 17 px off the bottom. Every font is up a step from carrot's on
-  // request (2026-11-24); the offsets below are re-spaced for them.
   const QRect box = rightColumnLayout(width(), height()).turn_box;
-  const int box_w = box.width();
-  const int BOX_H = box.height();
-  const int tbt_x = box.left();
-  const int box_y = box.top();
-  const int tbt_y = box_y + 60;                 // carrot: box top = tbt_y - 60
+  const qreal x0 = box.left(), y0 = box.top();
+  const qreal box_w = box.width(), box_h = box.height();
+
+  // Left column: the ATC backdrop, the icon (TURN_ICON 140) and the distance.
+  constexpr qreal COL_PAD = 8, COL_W = 160;
+  const qreal col_cx = x0 + COL_PAD + COL_W / 2;
+  const qreal icon_cy = y0 + 6 + 70;            // icon top 6 px inside the box
+  const qreal dist_base = y0 + box_h - 16;
+  // Right column: three rows, baselines on the ink (Hangul ~0.82 em above the
+  // baseline, digits ~0.72 em).
+  const qreal tx = x0 + COL_PAD + COL_W + 16;
+  const qreal tr = x0 + box_w - 18;             // right end of the text
+  const qreal avail = tr - tx;
+  const qreal row1_base = y0 + 54;              // 52 px: ink ~11..58
+  const qreal row2_base = y0 + 118;             // 56 px: ink ~72..123
+  const qreal row3_base = y0 + box_h - 20;      // 50 px: tag ~142..202
 
   p.save();
   p.setRenderHint(QPainter::Antialiasing);
@@ -3636,23 +3674,13 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
 
   p.setPen(QPen(QColor(255, 255, 255), 2));
   p.setBrush(QColor(0, 0, 0, 120));
-  p.drawRoundedRect(QRectF(tbt_x, box_y, box_w, BOX_H), 30, 30);
+  p.drawRoundedRect(QRectF(x0, y0, box_w, box_h), 30, 30);
 
   const QColor white(255, 255, 255);
-
-  // guidance text (elided: the box is narrower than carrot's)
-  configFont(p, "Open Sans", 52, "Bold");
-  drawShadowText(p, tbt_x + 20, tbt_y - 8,
-                 QFontMetrics(p.font()).elidedText(QString::fromUtf8(nda.getTbtMainText().cStr()),
-                                                   Qt::ElideRight, box_w - 40),
-                 white, false);
 
   // turn icon, ATC state backdrop, distance
   const int turn_info = nda.getXTurnInfo();
   if (turn_info > 0) {
-    const int bx = tbt_x + 100;
-    const int by = tbt_y + 95;   // 10 lower than carrot: the guidance line grew
-
     const QString atc = QString::fromUtf8(nda.getAtcType().cStr());
     if (!atc.isEmpty() && !atc.startsWith("none")) {
       QColor fill(0, 228, 48);                                       // acting
@@ -3660,7 +3688,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
       else if (atc.contains("canceled")) fill = QColor(150, 150, 150, 170);
       p.setPen(QPen(QColor(0, 0, 0), 1));
       p.setBrush(fill);
-      p.drawRoundedRect(QRectF(bx - 80, by - 85, 160, 222), 15, 15);
+      p.drawRoundedRect(QRectF(x0 + COL_PAD, y0 + 6, COL_W, box_h - 12), 15, 15);
     }
 
     const QPixmap *icon = nullptr;
@@ -3673,13 +3701,13 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
       default: break;
     }
     if (icon != nullptr && !icon->isNull()) {
-      p.drawPixmap(bx - icon->width() / 2, by - icon->height() / 2, *icon);
+      p.drawPixmap(QPointF(col_cx - icon->width() / 2., icon_cy - icon->height() / 2.), *icon);
     } else {
       const QString t = turn_info == 6 ? QString("TG")
                       : turn_info == 8 ? QString("목적지")
                       : QString("감속:%1").arg(turn_info);
       configFont(p, "Open Sans", 42, "Bold");
-      drawShadowText(p, bx, by + 14, t, white, true);
+      drawShadowText(p, col_cx, icon_cy + 14, t, white, true);
     }
 
     const int dist = (int)nda.getXDistToTurn();
@@ -3687,51 +3715,50 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
       const QString d = dist < 1000 ? QString("%1 m").arg(dist)
                                     : QString("%1 km").arg(dist / 1000.0, 0, 'f', 1);
       configFont(p, "Open Sans", 52, "Bold");
-      drawShadowText(p, bx, by + 115, d, white, true);
+      drawShadowText(p, col_cx, dist_base, d, white, true);
     }
   }
 
-  // camera description (green tag) or road name
+  // row 1: guidance text
+  configFont(p, "Open Sans", 52, "Bold");
+  drawShadowText(p, tx, row1_base,
+                 QFontMetricsF(p.font()).elidedText(QString::fromUtf8(nda.getTbtMainText().cStr()),
+                                                    Qt::ElideRight, avail),
+                 white, false);
+
+  // row 3 (rows 2-3 when it needs two lines): camera tag, else the road name
   const QString sdi = QString::fromUtf8(nda.getSdiDescr().cStr());
   const QString road = QString::fromUtf8(nda.getPosRoadName().cStr());
   configFont(p, "Open Sans", 50, "Bold");
-  const int label_x = tbt_x + 200;
-  const int label_base = tbt_y + 210;
+  bool two_line_tag = false;
   if (!sdi.isEmpty()) {
-    // Elide against the room left in the box (pill ends 10 px inside its right
-    // edge), then size the pill to what is drawn. Eliding to the text's own
-    // rounded advance cut short labels ("사고다…") with half the box empty.
     const QFontMetricsF fm(p.font());
-    const qreal avail = box_w - (label_x - tbt_x) - 20;
-    const QString shown = fm.elidedText(sdi, Qt::ElideRight, avail);
-    const qreal tw = fm.horizontalAdvance(shown);
-    const qreal th = fm.height();
+    const QStringList lines = wrapTwoLines(fm, sdi, avail - 20);   // tag pads 10 px a side
+    two_line_tag = lines.size() > 1;
+    constexpr qreal LINE = 60, INK_UP = 48, INK_DOWN = 12;   // 50 px Hangul, tag padding included
+    const qreal first_base = row3_base - LINE * (lines.size() - 1);
+    qreal tw = 0;
+    for (const auto &l : lines) tw = std::max(tw, fm.horizontalAdvance(l));
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0, 228, 48));
-    p.drawRoundedRect(QRectF(label_x - 10, label_base - fm.ascent() - 4, tw + 20, th + 8), 10, 10);
-    drawShadowText(p, label_x, label_base, shown, white, false);
+    p.drawRoundedRect(QRectF(tx - 10, first_base - INK_UP, tw + 20, row3_base + INK_DOWN - (first_base - INK_UP)), 10, 10);
+    for (int i = 0; i < lines.size(); i++) drawShadowText(p, tx, first_base + LINE * i, lines[i], white, false);
   } else if (!road.isEmpty()) {
-    drawShadowText(p, label_x, label_base,
-                   QFontMetrics(p.font()).elidedText(road, Qt::ElideRight, box_w - (label_x - tbt_x) - 20),
-                   white, false);
+    drawShadowText(p, tx, row3_base, QFontMetricsF(p.font()).elidedText(road, Qt::ElideRight, avail), white, false);
   }
 
-  // arrival time and distance left
-  // The arrival line steps down from 56 px until it ends 24 px inside the
-  // right edge (a 3-digit minute count is the long case). The distance left is
-  // not tied to it any more: it is short, so it keeps 56 px.
-  const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
-  const QString eta_text = QString("도착: %1분(%2)").arg(go_time / 60.0, 0, 'f', 1).arg(eta.toString("HH:mm"));
-  const int eta_avail = box_w - 195 - 24;
-  int eta_size = 56;
-  for (; eta_size > 34; eta_size -= 2) {
-    configFont(p, "Open Sans", eta_size, "Bold");
-    if (QFontMetrics(p.font()).horizontalAdvance(eta_text) <= eta_avail) break;
+  // row 2: arrival time, distance left at the right end
+  if (!two_line_tag) {
+    configFont(p, "Open Sans", 56, "Bold");
+    const QFontMetricsF fm(p.font());
+    const QString km = QString("%1km").arg(go_dist / 1000.0, 0, 'f', 1);
+    const qreal km_w = fm.horizontalAdvance(km);
+    drawShadowText(p, tr - km_w, row2_base, km, white, false);
+    const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
+    drawShadowText(p, tx, row2_base,
+                   fm.elidedText(eta.toString("HH:mm") + " 도착", Qt::ElideRight, avail - km_w - 24),
+                   white, false);
   }
-  configFont(p, "Open Sans", eta_size, "Bold");
-  drawShadowText(p, tbt_x + 195, tbt_y + 74, eta_text, white, false);
-  configFont(p, "Open Sans", 56, "Bold");
-  drawShadowText(p, tbt_x + 310, tbt_y + 140, QString("%1km").arg(go_dist / 1000.0, 0, 'f', 1), white, false);
 
   p.restore();
 }
