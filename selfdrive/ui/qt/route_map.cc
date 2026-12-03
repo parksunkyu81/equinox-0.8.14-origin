@@ -32,6 +32,9 @@ const char *MAP_IDX = "/data/media/0/minimap/minimap_kr.idx";
 const char *MAP_BIN = "/data/media/0/minimap/minimap_kr.bin";
 // OSM place names (city .. neighbourhood), copied there once like the tiles.
 const char *PLACES_FILE = "/data/media/0/minimap/places_kr.bin";
+// 읍·면·동 boundaries (tools/route_map/build_dongs_db.py), for the start and
+// destination tags.
+const char *DONGS_FILE = "/data/media/0/minimap/dongs_kr.bin";
 constexpr double TILE = 0.01;            // degrees, as in build_minimap_db.py
 constexpr double M_PER_DEG = 111320.0;   // as selfdrive/route_map.py
 constexpr int MAX_TILES = 2500;          // a longer route draws without the map
@@ -372,6 +375,64 @@ QString nearest_place(const std::vector<Place> &places, const QPointF &m) {
   return name;
 }
 
+// The 읍·면·동 whose boundary holds each point, from DONGS_FILE; empty where none
+// does or without the file. The nearest place node (above) is often the next
+// 동 near a boundary (2026-12-03: a start in 가정동 tagged 신현동).
+std::vector<QString> dongs_at(const std::vector<QPointF> &lonlat) {
+  std::vector<QString> out(lonlat.size());
+  QFile file(DONGS_FILE);
+  if (!file.open(QIODevice::ReadOnly)) return out;
+  const QByteArray b = file.readAll();
+  const char *d = b.constData();
+  const int size = b.size();
+  if (size < 8 || memcmp(d, "DNG1", 4) != 0) return out;
+  uint32_t n;
+  memcpy(&n, d + 4, 4);
+  int pos = 8;
+  for (uint32_t i = 0; i < n && pos + 2 <= size; i++) {
+    const int len = (uint8_t)d[pos + 1];
+    const int name_at = pos + 2;
+    pos = name_at + len;
+    if (pos + 18 > size) break;
+    float bb[4];
+    uint16_t nrings;
+    memcpy(bb, d + pos, 16);
+    memcpy(&nrings, d + pos + 16, 2);
+    pos += 18;
+    std::vector<bool> inside(lonlat.size(), false);
+    bool any = false;
+    for (size_t k = 0; k < lonlat.size(); k++) {
+      const QPointF &q = lonlat[k];
+      if (out[k].isEmpty() && q.x() >= bb[0] && q.x() <= bb[2] && q.y() >= bb[1] && q.y() <= bb[3]) any = true;
+    }
+    for (int r = 0; r < nrings && pos + 4 <= size; r++) {
+      uint32_t np;
+      memcpy(&np, d + pos, 4);
+      pos += 4;
+      if (pos + 8 * (int64_t)np > size) return out;
+      if (any) {
+        const float *pts = reinterpret_cast<const float *>(d + pos);
+        for (size_t k = 0; k < lonlat.size(); k++) {
+          const double x = lonlat[k].x(), y = lonlat[k].y();
+          bool c = false;
+          for (uint32_t a = 0, z = np - 1; a < np; z = a++) {
+            float ax, ay, zx, zy;
+            memcpy(&ax, pts + 2 * a, 4); memcpy(&ay, pts + 2 * a + 1, 4);
+            memcpy(&zx, pts + 2 * z, 4); memcpy(&zy, pts + 2 * z + 1, 4);
+            if ((ay > y) != (zy > y) && x < (zx - ax) * (y - ay) / (zy - ay) + ax) c = !c;
+          }
+          if (c) inside[k] = !inside[k];
+        }
+      }
+      pos += 8 * np;
+    }
+    for (size_t k = 0; k < lonlat.size(); k++) {
+      if (any && inside[k] && out[k].isEmpty()) out[k] = QString::fromUtf8(d + name_at, len);
+    }
+  }
+  return out;
+}
+
 double dist_to_polyline(const QPointF &q, const QPolygonF &poly) {
   double best = 1e9;
   for (int i = 0; i + 1 < poly.size(); i++) {
@@ -571,7 +632,10 @@ void draw_labels(QPainter &p, const RouteData &r, const View &v, const QSize &si
   // The box's area plus 5 km for the places nearest its ends.
   const double half_w = size.width() / v.scale + 5000., half_h = size.height() / v.scale + 5000.;
   const std::vector<Place> pl = load_places(r, QRectF(v.cx - half_w, v.cy - half_h, 2 * half_w, 2 * half_h));
-  const QString from = nearest_place(pl, r.xy.front()), to = nearest_place(pl, r.xy.back());
+  auto lonlat = [&](const QPointF &m) { return QPointF(r.lon0 + m.x() / r.kx, r.lat0 + m.y() / M_PER_DEG); };
+  const std::vector<QString> dong = dongs_at({lonlat(r.xy.front()), lonlat(r.xy.back())});
+  const QString from = dong[0].isEmpty() ? nearest_place(pl, r.xy.front()) : dong[0];
+  const QString to = dong[1].isEmpty() ? nearest_place(pl, r.xy.back()) : dong[1];
   Labels labels(p, size, line);
   labels.tag(line.last(), QString::fromUtf8("도착"), goal.isEmpty() ? to : goal, QColor(230, 60, 60));
   labels.tag(line.first(), QString::fromUtf8("출발"), from, QColor(0, 150, 70));
