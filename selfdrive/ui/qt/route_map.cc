@@ -1195,7 +1195,7 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
 
     const int w = size.width(), h = size.height();
     p.setPen(Qt::NoPen);
-    p.setBrush(QColor(10, 12, 16, 215));
+    p.setBrush(QColor(10, 12, 16));
     p.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
     p.setFont(label_font(44));
     p.setPen(Qt::white);
@@ -1515,7 +1515,7 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     }
     const int w = st.composite.width(), h = st.composite.height();
     cp.setPen(Qt::NoPen);
-    cp.setBrush(QColor(10, 12, 16, 200));
+    cp.setBrush(QColor(10, 12, 16));
     cp.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
     const int bx0 = 28, bx1 = w - 28, by = h - BAR_BOTTOM - BAR_H;   // by: the bar's top
     cp.setBrush(QColor(255, 255, 255, 50));

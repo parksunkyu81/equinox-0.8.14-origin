@@ -3819,11 +3819,13 @@ void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom) {
 // the turn-info box, same left and right edges, 12 px clear (x 1211..1859,
 // y 291..711 on the 1880 x 1040 HUD). Never above RECORDER_GAP under the record
 // button, which is placed off the 페달 신호 tile.
+// 2026-12-03 (on request): 510 tall, taking the 90 px the turn-info box gave up
+// (y 291..801): the map 406 px over the km strip, which is opaque now.
 void NvgWindow::drawRouteMap(QPainter &p) {
   if (!uiState()->show_route_map || pedal_signal_tile_rect_.isEmpty()) return;
   const SubMaster &sm = *(uiState()->sm);
   if (!ndaFresh(sm)) return;
-  constexpr int MAP_H = 420, BOX_GAP = 12;
+  constexpr int MAP_H = 510, BOX_GAP = 12;
   const QRect turn_box = rightColumnLayout(width(), height()).turn_box;
   const int rec_top = std::max(10, pedal_signal_tile_rect_.top() - RECORDER_GAP - RECORDER_TOP_REF);
   const int bottom = turn_box.top() - BOX_GAP;
