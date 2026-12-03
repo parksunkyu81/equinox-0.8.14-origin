@@ -53,12 +53,15 @@ const QColor ROAD_COL[7] = {QColor(200, 160, 90), QColor(175, 160, 120), QColor(
                             QColor(58, 63, 72)};
 constexpr float ROAD_W[7] = {3.f, 3.f, 2.f, 2.f, 1.f, 1.f, 1.f};
 // The zoomed-in view (RouteZoomTracker): road widths, the stretch it shows before
-// and after the point, and how far it may zoom in.
+// and after the point (at least: further back while the car is further out, so the
+// car is on it), and how far it may zoom in.
 constexpr float ZOOM_ROAD_W[7] = {16.f, 14.f, 12.f, 10.f, 8.f, 6.f, 4.f};
 constexpr float ZOOM_BACK_TURN = 230.f, ZOOM_BACK_FORK = 380.f, ZOOM_FWD = 100.f;
 constexpr double ZOOM_MAX_SCALE = 1.2;   // px per metre
 constexpr int ZOOM_PAD = 40;
 constexpr float ZOOM_OFF_M = 40.f;       // the point moved this far on the route: make it again
+constexpr float ZOOM_CAR_M = 60.f;       // the picture starts this far behind the car
+constexpr float ZOOM_CLOSER = 0.6f;      // made again closer in once the car is this far into it
 const QColor ZOOM_ORANGE(255, 140, 0);
 
 bool inflate_blob(const uint8_t *src, size_t n, std::vector<uint8_t> &out) {
@@ -162,6 +165,7 @@ struct Zoom {
   int id = -1;
   uint32_t version = 0;
   float s_pt = 0.f;
+  float back = 0.f;          // metres of route shown before the point
   std::vector<QPointF> px;   // box-local pixels
   std::vector<float> cum;    // metres along the route
 };
@@ -694,21 +698,21 @@ void round_corners(QImage &img, QImage &mask) {
 }
 
 // Worker: the zoomed-in picture of one instruction, heading up, fitted to the
-// route from ZOOM_BACK before the point to ZOOM_FWD after it. It does not follow
-// the car, so it is made once.
+// route from back before the point to ZOOM_FWD after it. It does not follow the
+// car: made again only a few times, closer in, as the car comes up to the point.
 void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uint32_t version, float s_pt,
-                bool fork, bool right) {
+                float back, bool fork, bool right) {
   const RouteData &r = st->route;   // written only by build_layer, which busy keeps out
   if (r.version != version || r.xy.size() < 2) {
     st->busy = false;
     return;
   }
-  const float back = fork ? ZOOM_BACK_FORK : ZOOM_BACK_TURN;
   const float s0 = std::clamp(s_pt - back, 0.f, r.length), s1 = std::clamp(s_pt + ZOOM_FWD, 0.f, r.length);
   Zoom z;
   z.id = id;
   z.version = version;
   z.s_pt = s_pt;
+  z.back = back;
   std::vector<QPointF> m{point_at(r.xy, r.cum, s0)};
   z.cum.push_back(s0);
   for (size_t i = 0; i < r.cum.size(); i++) {
@@ -923,19 +927,26 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
   }
   if (tr.build) {
     const float s_pt = std::min(car_s + std::max(dist, 0.f), nda.getRouteMapLength());
-    const bool have = !st.zoom.base.isNull() && st.zoom.id == tr.id && st.zoom.version == version &&
-                      st.zoom.base.size() == box.size() &&
-                      (dist <= 0.f || std::fabs(st.zoom.s_pt - s_pt) <= ZOOM_OFF_M);
-    if (!have && built == version && !st.busy && now_ms - st.zoom_attempt_ms > 3000.) {
+    // From where the car is now, in closer steps as it comes up to the point.
+    const float min_back = tr.fork ? ZOOM_BACK_FORK : ZOOM_BACK_TURN;
+    const float back = std::max(min_back, dist + ZOOM_CAR_M);
+    const Zoom &z = st.zoom;
+    const bool mine = !z.base.isNull() && z.id == tr.id && z.version == version && z.base.size() == box.size();
+    const bool car_off = mine && dist > 0.f && dist + 20.f > z.back;
+    const bool have = mine && (dist <= 0.f || (std::fabs(z.s_pt - s_pt) <= ZOOM_OFF_M && !car_off &&
+                                               (z.back <= min_back || back >= z.back * ZOOM_CLOSER)));
+    const double wait_ms = car_off ? 500. : 3000.;   // quicker while the car is off the picture
+    if (!have && built == version && !st.busy && now_ms - st.zoom_attempt_ms > wait_ms) {
       st.zoom_attempt_ms = now_ms;
       st.busy = true;
-      std::thread(build_zoom, st_, box.size(), tr.id, version, s_pt, tr.fork, tr.right).detach();
+      std::thread(build_zoom, st_, box.size(), tr.id, version, s_pt, back, tr.fork, tr.right).detach();
     }
-  } else if (!st.zoom.base.isNull() && (st.zoom.id != tr.id || !tr.known())) {
+  } else if (!tr.show && !st.zoom.base.isNull() && (st.zoom.id != tr.id || !tr.known())) {
     st.zoom = Zoom();   // the instruction is over: give the memory back
     st.zoom_composite = QImage();
   }
-  if (tr.show && draw_zoom(p, box, st, version, car_s, dist)) {
+  // Past the point, or the instruction over (dist is then the next one's): 0 m.
+  if (tr.show && draw_zoom(p, box, st, version, car_s, tr.lingering() ? 0.f : std::max(dist, 0.f))) {
     p.restore();
     return;
   }
