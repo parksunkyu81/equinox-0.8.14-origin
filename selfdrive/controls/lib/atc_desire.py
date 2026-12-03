@@ -273,7 +273,7 @@ ATC_LANE_RIGHT_TYPES = ("fork right", "atc right")
 #   PROMPT_MANUAL "○측 차선으로 이동하세요 / 직접 옮겨 주세요" -- otherwise
 PROMPT_AUTO, PROMPT_TURN, PROMPT_MANUAL = "auto", "turn", "manual"
 # voice: the turn prompt speaks "좌회전 깜빡이 변경 / 우회전 깜빡이 변경" instead of the
-# chime (False when the driver's blinker on that side is already on).
+# chime (always for the turn prompt since 2026-12-04, blinker on or not).
 PROMPT_STATE = {"kind": PROMPT_MANUAL, "voice": False}
 # "좌/우회전 중" while the turn desire is out (controlsd fills it each cycle,
 # events.py turn_in_progress_alert reads it). sub: "" / "sat" (the steering is
@@ -407,12 +407,14 @@ class AtcLaneGuide:
     is_turn = turn_info in (1, 2) or atc_type.startswith(("turn left", "turn right"))
     if is_turn and not self.turn_prompted and 0. < dist_m <= TURN_PROMPT_M:
       # The turn prompt, spoken; it replaces a lane prompt still on screen.
+      # Spoken even when the driver's blinker is already on (2026-12-04, on
+      # request: from 12-02 the blinker was on before 55 m at ~60% of turns, so
+      # the voice seemed to have stopped).
       self.prompted = self.turn_prompted = True
       self.t = 0.
       self.prompt = want
       self.kind = PROMPT_TURN
-      blinker_on = left_blinker if want == BLINKER_LEFT else right_blinker
-      PROMPT_STATE.update(kind=self.kind, voice=not blinker_on)
+      PROMPT_STATE.update(kind=self.kind, voice=True)
     elif not self.prompted:
       trigger = self.trigger_m(v_ego)
       floor = 0.
