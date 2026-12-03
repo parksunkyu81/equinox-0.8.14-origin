@@ -299,22 +299,32 @@ class RouteMap:
     if self.s is not None:
       self.s = min(max(self.s, 0.), route.length)
     if now - self.log_t >= LOG_INTERVAL_S:
-      self._log(now, 'tick', valid=self.valid(now), s=None if self.s is None else round(self.s),
+      self._log(now, 'tick', valid=self.valid(now), held=self.held(now), s=None if self.s is None else round(self.s),
                 length_m=round(route.length))
 
-  def valid(self, now):
+  def held(self, now):
     with self.lock:
       fresh = now - self.route_t < ROUTE_STALE_S
-    return self.enabled and fresh and self.cur is not None and self.s is not None
+    return self.enabled and fresh and self.cur is not None
 
+  def valid(self, now):
+    return self.held(now) and self.s is not None
+
+  # The route is shown as soon as it is held, before the car is placed on it:
+  # the phone can post the route minutes before it sends a distance left or a
+  # moving fix (12-03: 3.4 min after the destination was set). Until then
+  # routeMapProgress is -1 and the UI draws the route without the car.
   def fill(self, msg, now):
-    ok = self.valid(now)
+    ok = self.held(now)
     msg.miniMapValid = bool(ok)
     if not ok:
       return
     route = self.cur
     msg.routeMapVersion = int(self.version)
     msg.routeMapLength = float(route.length)
+    if self.s is None:
+      msg.routeMapProgress = -1.
+      return
     msg.routeMapProgress = float(self.s)
     lat, lon = route.point_at(self.s)
     msg.carLat, msg.carLon = lat, lon

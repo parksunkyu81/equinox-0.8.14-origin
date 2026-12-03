@@ -976,9 +976,19 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     std::thread(build_layer, st_, box.size(), st.goal).detach();
   }
 
-  // Zoomed in on the stretch ahead while a lane change is needed.
+  // Not yet placed on the route (progress -1, route_map.py): the whole route
+  // without the car, the driven part or a zoom.
   const float car_s = nda.getRouteMapProgress(), dist = nda.getXDistToTurn();
+  const bool placed = car_s >= 0.f;
   RouteZoomTracker &tr = st.tracker;
+  if (!placed) {
+    tr.clear();
+    if (!st.zoom.base.isNull()) {
+      st.zoom = Zoom();
+      st.zoom_composite = QImage();
+    }
+  } else {
+  // Zoomed in on the stretch ahead while a lane change is needed.
   tr.update(now_ms, nda.getAtcType().cStr(), dist, (int)lp.getLaneChangeState(), (int)lp.getLaneChangeDirection());
   {
     std::lock_guard<std::mutex> lk(st.m);
@@ -1014,6 +1024,7 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     p.restore();
     return;
   }
+  }
 
   QImage layer;
   View v;
@@ -1040,11 +1051,12 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     return;
   }
 
-  const float s = nda.getRouteMapProgress();
+  const float s = std::max(car_s, 0.f);
   const float total = std::max(nda.getRouteMapLength(), 1.f);
-  const float frac = std::clamp(s / total, 0.f, 1.f);
-  const QString km = QString::asprintf("%.1f / %.1f km", s / 1000.f, total / 1000.f);
-  const QString pct = QString::asprintf("%d%%", (int)std::lround(frac * 100.f));
+  const float frac = placed ? std::clamp(s / total, 0.f, 1.f) : 0.f;
+  const QString km = placed ? QString::asprintf("%.1f / %.1f km", s / 1000.f, total / 1000.f)
+                            : QString::asprintf("위치 확인 중 · %.1f km", total / 1000.f);
+  const QString pct = placed ? QString::asprintf("%d%%", (int)std::lround(frac * 100.f)) : QString();
   if (!xy.empty()) {
     st.composite_serial = layer_serial;
     st.composite = QImage();
@@ -1063,7 +1075,7 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     st.composite_km = km;
     QPainter cp(&st.composite);
     cp.setRenderHint(QPainter::Antialiasing);
-    if (st.route_xy.size() >= 2) {
+    if (st.route_xy.size() >= 2 && placed) {
       const int k = index_at(st.route_cum, s);
       QPolygonF done;
       for (int i = 0; i <= k; i++) done << v.m2px(st.route_xy[i]);
@@ -1076,6 +1088,8 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
       cp.drawPolyline(done);
       cp.setPen(QPen(ROUTE_DONE, 8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       cp.drawPolyline(done);
+    }
+    if (st.route_xy.size() >= 2) {
       // Start dot, the destination's size, over the driven part that used to
       // cover it.
       cp.setPen(QPen(Qt::white, 3));
@@ -1106,7 +1120,7 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
   p.drawImage(box.topLeft(), st.composite);
 
   // Car: an arrow along the route at the progress point.
-  if (st.route_xy.size() >= 2) {
+  if (st.route_xy.size() >= 2 && placed) {
     const int k = index_at(st.route_cum, s);
     const float seg = st.route_cum[k + 1] - st.route_cum[k];
     const double t = seg > 0.f ? std::clamp((s - st.route_cum[k]) / seg, 0.f, 1.f) : 0.;
