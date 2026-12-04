@@ -2419,8 +2419,9 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       constexpr int NDA_BADGE_GAP = TILE_BADGE_GAP;   // PANEL_GAP + 20
       static_assert(NDA_BADGE_GAP == PANEL_GAP + 20, "TILE_BADGE_GAP");
       constexpr int EDGE_MARGIN = 30;
-      // Then a tenth of its own height lower (2026-12-04, on request).
-      const int tp_bottom = tile_anchor_top_ - NDA_BADGE_GAP + (2 * CELL) / 10;
+      // Then 13% of its own height lower (2026-12-04, on request: 10%, then
+      // 3% more), 33 px.
+      const int tp_bottom = tile_anchor_top_ - NDA_BADGE_GAP + (2 * CELL * 13 + 50) / 100;
       const int tp_top = tp_bottom - 2 * CELL;
       const int tp_left = EDGE_MARGIN;
       auto cell = [&](int col, int row) { return QRect(tp_left + col * CELL, tp_top + row * CELL, CELL, CELL); };
