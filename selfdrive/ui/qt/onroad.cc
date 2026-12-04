@@ -2215,7 +2215,9 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     p.setPen(Qt::NoPen);
     // Green when hands-off (system driving alone), black when the driver is
     // holding the wheel -- gives an at-a-glance signal matching steeringPressed.
-    p.setBrush(hands_on_wheel ? blackColor(220) : QColor(23, 134, 68, 220));
+    // Orange over both at the 300 torque cap, like the 조향 신호 tile (2026-12-04).
+    p.setBrush(steer_torque >= STEER_MAX_COUNTS ? QColor(255, 140, 0, 230)
+               : hands_on_wheel ? blackColor(220) : QColor(23, 134, 68, 220));
     p.drawEllipse(x - wheel_d / 2, wheel_cy - wheel_d / 2, wheel_d, wheel_d);
 
     p.save();
