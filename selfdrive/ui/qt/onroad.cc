@@ -2335,339 +2335,166 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
   // labelled text tiles in the right, so each column reads consistently.
   // All of it has since moved to the left-hand group below.
   {
-    // The tiles no longer have to fit inside the temperature panel's 213 px
-    // background; they only have to keep the panel's own 21 px margin off the
-    // screen edge, so the block is right-aligned to the panel rather than
-    // centred on it and overhangs to the left.
-    //
-    // Every tile in this block is 20% over the size it was, gaps and the
-    // panel clearance included, so the group scales as one piece instead of
-    // growing discs inside the old spacing. The label and value sizes follow
-    // on their own: drawTileText fits both to the disc, and its two ceilings
-    // below are raised by the same fifth so the short strings that were
-    // already sitting on them grow too.
-    //
-    // The wheel is deliberately not part of this -- it is drawn from its own
-    // wheel_d above and keeps the size it has, which the discs now match.
-    //
-    // At 140 the right-hand block runs 1605..1899 x 408..700 on 1920 x 1080,
-    // with the thermal panel above it and the turn-info box below
-    // (rightColumnLayout).
-    constexpr int SD = 140;        // status circle diameter (116 * 1.2)
-    constexpr int SGAP_X = 14;     // horizontal gap between the two columns
-    constexpr int SGAP_Y = 12;     // vertical gap between the two rows
-    constexpr int PANEL_GAP = 19;  // clearance above the temperature panel
+    // 2026-12-04, on request (design 3-1 of tile_merged_cases.png): the eight
+    // tiles are one panel of square cells, 126 px (the 140 px discs less 10%),
+    // with no gaps between them. Each row has a grey title band across its
+    // top, each cell its value below the title, and faint lines part the
+    // columns. The two signal cells (페달 신호, 조향 신호) show their level
+    // as a red bar under the value instead of the old ring. Taps hit the
+    // same cells as before (pedal_tile_rect_ and the others are the cells).
+    constexpr int CELL = 126;
+    constexpr int HEAD_H = 38;      // title band
+    constexpr int PANEL_R = 12;     // panel corner radius
+    constexpr int PANEL_GAP = 19;   // the old block's clearance, for the badge gap below
 
-    // Label over value, the pair centred on the disc by their actual ink.
-    // Fixed baseline offsets scaled from the 116 px tiles do not survive the
-    // move: once the label shrinks to fit, they leave a 17 px hole between
-    // the two and push the value 17 px below the disc's centre.
-    //
-    // The label shrinks until it fits, because "PEDAL LEVEL" is four times
-    // the width of "ACC" and a fixed 20 px would run off the edge. The value
-    // is measured from "8" rather than the live string so a changing reading
-    // can never shift the pair.
-    // size_ref is the widest string this tile can ever show. Both the label
-    // and the value are fitted to the disc, and the value is measured from
-    // size_ref rather than the live text so switching state (ON -> OFF,
-    // 가속 -> 브레이크) never resizes or reflows it.
-    // The tile is a disc, so a flat width budget is the wrong shape: the two
-    // lines sit at the top and bottom of the text block, where the disc has
-    // narrowed, not across its widest part. Fitting each line to the chord at
-    // its own height is what keeps the long labels inside their circle -- the
-    // old flat SD - 8 budget already pushed "PEDAL LEVEL" 3 px past the disc
-    // at SD 100, and would have pushed it 11 px past at 116.
-    //
-    // Both caps are ceilings, not fixed sizes: short values ("ON", "MID") take
-    // the full 42 px, while a long size_ref settles well below it.
-    //
-    // A label carrying a newline is stacked over two lines, each measured at
-    // its own height. That buys the label width but costs the value: the
-    // taller block pushes the value down into the narrower part of the disc,
-    // which is why 페달 상태 stayed on one line.
-    // label_lift raises the label alone, as a fraction of the text block's own
-    // height, so a tile whose value has been scaled up can buy the two lines
-    // back their separation without moving the value or the disc.
-    auto drawTileText = [&](int cx_, int cy, const QString &label,
-                            const QString &value, const QColor &value_color,
-                            int usable_r, int label_alpha,
-                            const QString &size_ref, float value_scale,
-                            float label_lift = 0.0f, float label_scale = 1.0f) {
-      constexpr int TEXT_GAP = 8;   // between the label block and the value
-      constexpr int LINE_GAP = 2;   // between two label lines
-      const QStringList label_lines = label.split('\n');
-      int label_pt = 34;   // ceiling, 28 * 1.2
-      int value_pt = 50;   // ceiling, 42 * 1.2
-      int label_h = 0, value_h = 0, total_h = 0;
-
-      // Shrinking a line changes the block's height, which changes the chord
-      // both lines are measured against, so this converges rather than solving
-      // in one pass. The guard is a belt-and-braces bound: each turn drops a
-      // size by one and both have floors, so it always terminates well before.
-      // Widest the disc is at a line whose outer edge is |y| from the centre.
-      const auto chord_at = [&](int y_outer) {
-        const float k = (float)usable_r * usable_r - (float)y_outer * y_outer;
-        return k > 1.0f ? (int)(2.0f * std::sqrt(k)) : 0;
-      };
-
-      // The fit below depends only on the label, size_ref, the disc radius and
-      // the two scales -- never on the live value -- yet it ran on every paint:
-      // up to 96 rounds of QFontMetrics and tightBoundingRect (glyph outlines)
-      // per tile. On 2026-11-25 drawBottomIcons was 31 of the 48 ms a paint
-      // took, which held the onroad view to ~8 fps. Fit once per key, reuse.
-      struct TileFit { int label_pt, value_pt, label_h, value_h, total_h; };
-      static auto *fit_cache = new QHash<QString, TileFit>;
-      const QString fit_key = label + QChar(0x1f) + size_ref + QChar(0x1f) +
-                              QString::number(usable_r) + QChar(0x1f) +
-                              QString::number(value_scale) + QChar(0x1f) +
-                              QString::number(label_scale);
-      const auto cached_fit = fit_cache->constFind(fit_key);
-      if (cached_fit != fit_cache->constEnd()) {
-        label_pt = cached_fit->label_pt;
-        value_pt = cached_fit->value_pt;
-        label_h = cached_fit->label_h;
-        value_h = cached_fit->value_h;
-        total_h = cached_fit->total_h;
-      } else {
-        for (int guard = 0; guard < 96; guard++) {
-          configFont(p, "Open Sans", label_pt, "Bold");
-          const QFontMetrics fm_label(p.font());
-          // One line height for every label line: they are all caps, so their
-          // ink heights match and even spacing is what reads as a block.
-          label_h = 0;
-          for (const QString &line : label_lines) {
-            label_h = std::max(label_h, fm_label.tightBoundingRect(line).height());
-          }
-
-          configFont(p, "Open Sans", value_pt, "Bold");
-          const QFontMetrics fm_value(p.font());
-          // Height from "8" rather than the live text, so a changing value can
-          // never reflow the block.
-          value_h = fm_value.tightBoundingRect("8").height();
-          const int value_w = fm_value.width(size_ref);
-
-          const int n = label_lines.size();
-          total_h = label_h * n + LINE_GAP * (n - 1) + TEXT_GAP + value_h;
-          const int half = total_h / 2;
-
-          // Each line is measured where it actually sits: the second label line
-          // is nearer the centre than the first, so it gets a wider chord even
-          // though "STATUS" is the longer word.
-          int label_over = -usable_r;
-          for (int i = 0; i < n; i++) {
-            const int line_top = -half + i * (label_h + LINE_GAP);
-            const int outer = std::max(std::abs(line_top), std::abs(line_top + label_h));
-            label_over = std::max(label_over,
-                                  fm_label.width(label_lines[i]) - chord_at(outer));
-          }
-          const int value_over = value_w - chord_at(half);
-          if (label_over <= 0 && value_over <= 0) {
-            break;
-          }
-          // Give up whichever line overhangs more, so they close in together
-          // instead of one starving the other.
-          if (value_over >= label_over && value_pt > 14) {
-            value_pt--;
-          } else if (label_pt > 9) {
-            label_pt--;
-          } else if (value_pt > 14) {
-            value_pt--;
-          } else {
-            break;
-          }
-        }
-
-        // Same escape hatch as value_scale below, for the label. The two pedal
-        // tiles need it: "PEDAL MAX" and "PEDAL LEVEL" are long enough that the
-        // fit drives them down to 13 and 15 px, which is a caption rather than a
-        // label you can read at a glance. Applied before value_scale so the
-        // block height is recomputed once, from the final label size.
-        if (label_scale != 1.0f) {
-          label_pt = (int)(label_pt * label_scale + 0.5f);
-          configFont(p, "Open Sans", label_pt, "Bold");
-          const QFontMetrics fm_scaled(p.font());
-          label_h = 0;
-          for (const QString &line : label_lines) {
-            label_h = std::max(label_h, fm_scaled.tightBoundingRect(line).height());
-          }
-          const int n = label_lines.size();
-          total_h = label_h * n + LINE_GAP * (n - 1) + TEXT_GAP + value_h;
-        }
-
-        // Applied after the fit, so it deliberately breaks out of the disc. The
-        // pedal-state tile needs it: its widest state, 브레이크, pins the value
-        // at 24 px, which is too small to read at a glance while driving.
-        if (value_scale != 1.0f) {
-          value_pt = (int)(value_pt * value_scale + 0.5f);
-          configFont(p, "Open Sans", value_pt, "Bold");
-          value_h = QFontMetrics(p.font()).tightBoundingRect("8").height();
-          const int n = label_lines.size();
-          total_h = label_h * n + LINE_GAP * (n - 1) + TEXT_GAP + value_h;
-        }
-        fit_cache->insert(fit_key, TileFit{label_pt, value_pt, label_h, value_h, total_h});
+    // Largest size up to ceiling at which text fits max_w, measured once per
+    // key: the paint must not re-measure fonts every frame (see 2026-11-25).
+    auto fitPt = [&](const QString &text, int ceiling, int max_w) {
+      static auto *fit_cache = new QHash<QString, int>;
+      const QString key = text + QChar(0x1f) + QString::number(ceiling) + QChar(0x1f) + QString::number(max_w);
+      const auto it = fit_cache->constFind(key);
+      if (it != fit_cache->constEnd()) return *it;
+      int pt = ceiling;
+      for (; pt > 12; pt--) {
+        configFont(p, "Open Sans", pt, "Bold");
+        if (QFontMetrics(p.font()).width(text) <= max_w) break;
       }
-
-      const int top = cy - total_h / 2;
-
-      const int lift = (int)(total_h * label_lift + 0.5f);
-
-      configFont(p, "Open Sans", label_pt, "Bold");
-      for (int i = 0; i < label_lines.size(); i++) {
-        // drawText takes the baseline, which for these all-caps lines is the
-        // bottom of the ink.
-        drawText(p, cx_, top + (i + 1) * label_h + i * LINE_GAP - lift,
-                 label_lines[i], label_alpha);
-      }
-      QColor c = value_color;
+      fit_cache->insert(key, pt);
+      return pt;
+    };
+    // One value size for every cell, fitted to the widest value any cell
+    // shows ("HIGH"), so the eight values read as one set and a change of
+    // state never resizes one.
+    const int value_pt = fitPt("HIGH", 52, CELL - 18);
+    static int value_ink_h = 0;
+    static int value_ink_pt = 0;
+    if (value_ink_pt != value_pt) {
       configFont(p, "Open Sans", value_pt, "Bold");
-      drawTextWithColor(p, cx_, top + total_h, value, c);
-      p.setOpacity(1.0);
+      value_ink_h = QFontMetrics(p.font()).tightBoundingRect("8").height();
+      value_ink_pt = value_pt;
+    }
+
+    // Centred in the title band by the ink of a fixed sample (one per size),
+    // through the cached text path rather than a fresh layout every paint.
+    auto cellTitle = [&](const QRect &c, const QString &label) {
+      const int pt = fitPt(label, 24, CELL - 12);
+      configFont(p, "Open Sans", pt, "Bold");
+      static auto *title_ink = new QHash<int, QRect>;
+      if (!title_ink->contains(pt)) {
+        title_ink->insert(pt, QFontMetrics(p.font()).tightBoundingRect("페AM"));
+      }
+      const QRect ink = title_ink->value(pt);
+      drawText(p, c.center().x(), c.top() + HEAD_H / 2 - (ink.top() + ink.height() / 2), label, 235);
     };
-
-    // value_scale > 1 lets the value spill past the disc on purpose; see the
-    // note where it is applied.
-    auto statusCircle = [&](int cx_, int cy, const QString &label,
-                            const QString &value, const QColor &value_color,
-                            const QString &size_ref, float value_scale = 1.0f,
-                            float label_lift = 0.0f, float label_scale = 1.0f) {
-      p.setPen(Qt::NoPen);
-      p.setBrush(blackColor(200));
-      p.drawEllipse(cx_ - SD / 2, cy - SD / 2, SD, SD);
-      // A hair inside the disc's edge so the glyphs don't graze it.
-      drawTileText(cx_, cy, label, value, value_color, SD / 2 - 3, 200, size_ref,
-                   value_scale, label_lift, label_scale);
+    // Centred in the body below the title band by the ink of "8"; raised by
+    // lift where a level bar sits under it.
+    auto cellValue = [&](const QRect &c, const QString &value, QColor color, int lift = 0) {
+      configFont(p, "Open Sans", value_pt, "Bold");
+      const int body_cy = c.top() + HEAD_H + (c.height() - HEAD_H) / 2 - lift;
+      drawTextWithColor(p, c.center().x(), body_cy + value_ink_h / 2, value, color);
     };
-
-    // Same tile as statusCircle plus a progress ring, so the live comma-pedal
-    // command still reads as a filling arc rather than only as a number.
-    auto statusRing = [&](int cx_, int cy, const QString &label,
-                          const QString &value, float ratio,
-                          const QString &size_ref,
-                          float label_lift = 0.0f, float label_scale = 1.0f) {
-      p.setPen(QPen(QColor(55, 61, 74, 255), 3));
-      p.setBrush(QColor(55, 61, 74, 235));
-      p.drawEllipse(cx_ - SD / 2, cy - SD / 2, SD, SD);
-
-      const QRectF ring(cx_ - SD / 2 + 7, cy - SD / 2 + 7, SD - 14, SD - 14);
-      p.setBrush(Qt::NoBrush);
-      p.setPen(QPen(QColor(118, 126, 139, 180), 8, Qt::SolidLine, Qt::FlatCap));
-      p.drawEllipse(ring);
-      p.setPen(QPen(QColor(255, 0, 0, 255), 8, Qt::SolidLine, Qt::FlatCap));
-      p.drawArc(ring, 90 * 16,
-                -static_cast<int>(std::clamp(ratio, 0.0f, 1.0f) * 360.0f * 16.0f));
-
-      // Inside the ring, not just inside the disc: the ring's circle is inset
-      // 7 and stroked 8, so its inner edge is at SD / 2 - 11.
-      drawTileText(cx_, cy, label, value, QColor(255, 255, 255, 245), SD / 2 - 15, 230,
-                   size_ref, 1.0f, label_lift, label_scale);
-      p.setBrush(Qt::NoBrush);
+    auto cellBar = [&](const QRect &c, float ratio) {
+      const QRectF track(c.left() + 16, c.bottom() - 19, c.width() - 32, 8);
       p.setPen(Qt::NoPen);
+      p.setBrush(QColor(118, 126, 139, 200));
+      p.drawRoundedRect(track, 4, 4);
+      p.setBrush(QColor(255, 0, 0, 255));
+      p.drawRoundedRect(QRectF(track.left(), track.top(),
+                               track.width() * std::clamp(ratio, 0.0f, 1.0f), track.height()), 4, 4);
     };
 
     paint_profile::sub_mark(paint_profile::BI_STATUS);
 
-    // The four pedal/following readings ride above the NDA/HDA badge, at the
-    // same size and horizontal gap as the block on the right -- so the two
-    // groups read as one system rather than two sizes of tile. Anchored from
-    // the badge up, so the pair nearest it stays put and the pedal pair stacks
-    // above that. Skipped until drawSpeedLimit has published the badge's box
-    // (it runs earlier in drawHud, and publishes even when it draws nothing).
+    // The panel rides above the NDA/HDA badge's full-size box (tile_anchor_*,
+    // published by drawSpeedLimit even when it draws nothing): its bottom
+    // where the discs' bottom row ended, its left edge where their left
+    // column began (x 30). The thermal strip and the record button follow
+    // its top (pedal_signal_tile_rect_).
     if (tile_anchor_top_ > 0) {
-      // 20 px more air over the NDA/HDA badge than the right-hand block's
-      // PANEL_GAP (2026-12-01, on request: the lower row sat right on the
-      // badge). The record button follows the group up (placeRecorder).
+      // 20 px more air over the NDA/HDA badge than PANEL_GAP (2026-12-01).
       constexpr int NDA_BADGE_GAP = PANEL_GAP + 20;
-      const int speed_row = tile_anchor_top_ - NDA_BADGE_GAP - SD / 2;
-      const int speed_row_top = speed_row - SD - SGAP_Y;
-      // Centred on the badge, but pushed right if that would take the left
-      // column off the screen. The badge sits at x 30 with its centre at 135,
-      // so a pair of 116 px discs cleared the edge by 13 px and a pair of 140
-      // px ones does not -- centred, the left disc would start at -12. The
-      // group therefore holds the badge's centre until it cannot, then keeps
-      // the badge's own 30 px margin instead and overhangs to the right, the
-      // same trade the right-hand block makes against the screen edge.
       constexpr int EDGE_MARGIN = 30;
-      const int group_w = SD * 2 + SGAP_X;
-      const int group_cx = std::max(tile_anchor_cx_, EDGE_MARGIN + group_w / 2);
-      const int scol_l = group_cx - (SD + SGAP_X) / 2;
-      const int scol_r = group_cx + (SD + SGAP_X) / 2;
+      const int tp_bottom = tile_anchor_top_ - NDA_BADGE_GAP;
+      const int tp_top = tp_bottom - 2 * CELL;
+      const int tp_left = EDGE_MARGIN;
+      auto cell = [&](int col, int row) { return QRect(tp_left + col * CELL, tp_top + row * CELL, CELL, CELL); };
+      const QRect panel(tp_left, tp_top, 4 * CELL, 2 * CELL);
 
+      p.save();
+      p.setRenderHint(QPainter::Antialiasing);
+      QPainterPath panel_path;
+      panel_path.addRoundedRect(QRectF(panel), PANEL_R, PANEL_R);
+      p.setPen(Qt::NoPen);
+      p.setBrush(blackColor(200));
+      p.drawPath(panel_path);
+      p.setClipPath(panel_path);
+      for (int row = 0; row < 2; row++) {
+        p.fillRect(QRect(tp_left, tp_top + row * CELL, 4 * CELL, HEAD_H), QColor(60, 64, 70, 235));
+      }
+      p.setPen(QPen(QColor(255, 255, 255, 45), 2));
+      for (int row = 0; row < 2; row++) {
+        for (int col = 1; col < 4; col++) {
+          const int line_x = tp_left + col * CELL;
+          p.drawLine(line_x, tp_top + row * CELL + 6, line_x, tp_top + (row + 1) * CELL - 6);
+        }
+      }
+      p.setClipping(false);
+      p.restore();
+
+      // Row 1: 페달 신호, 페달 상태, 조향 신호, ACC.
       QString pedal_max_str;
       pedal_max_str.sprintf("%.0f", comma_pedal * 100.0f);
-      // 페달 신호 is matched to 페달 상태 the same way 페달 강도 is, so all
-      // four tiles in this group carry one label size and one value size.
-      // The scale is chosen for the rendered result, not copied: this tile
-      // fits inside the progress ring rather than the disc, and measures its
-      // value against a two-digit "88", so its own fit lands well below the
-      // others and 1.40 is what brings it level with them. Every factor here
-      // multiplies that tile's own fitted size, so they ride the disc: the
-      // group scaled to SD 140 without one of them being retuned.
-      statusRing(scol_l, speed_row_top, "페달 신호", pedal_max_str,
-                 comma_pedal_ratio, "88", 0.10f, 1.40f);
-      pedal_signal_tile_rect_ = QRect(scol_l - SD / 2, speed_row_top - SD / 2, SD, SD);
-      // 페달 강도 sits below 페달 상태 (swapped on request). It is matched to
-      // 페달 상태 above it, so the right-hand column
-      // reads as one pair: same Korean label, same tenth-of-a-block lift, and
-      // a value that renders at the same size.
-      //
-      // Matched on the rendered size, not on the 1.60 factor. The factor
-      // multiplies each tile's own fitted size, and the fit depends on
-      // size_ref: 페달 상태 measures against the wide 브레이크 and settles
-      // small, this tile measures against the much narrower HIGH and settles
-      // high. The same 1.60 here would render visibly larger than its pair,
-      // spill well past its own disc and reach the PEDAL MAX disc beside it.
-      // 1.17 lands level with the pair and clears that disc.
-      statusCircle(scol_r, speed_row, ai_pedal_auto ? "페달 AUTO" : "페달 강도", ai_pedal_profile,
-                   aiProfileColor, "HIGH", 1.17f, 0.10f);
-      pedal_tile_rect_ = QRect(scol_r - SD / 2, speed_row - SD / 2, SD, SD);
+      const QRect c_pedal_sig = cell(0, 0);
+      cellTitle(c_pedal_sig, "페달 신호");
+      cellValue(c_pedal_sig, pedal_max_str, QColor(255, 255, 255, 245), 7);
+      cellBar(c_pedal_sig, comma_pedal_ratio);
+      pedal_signal_tile_rect_ = c_pedal_sig;
+
+      // 페달 상태: the state's standard icon in its colour (design G).
+      const QRect c_state = cell(1, 0);
+      cellTitle(c_state, "페달 상태");
+      drawPedalIcon(p, QPointF(c_state.center().x(), c_state.top() + HEAD_H + (CELL - HEAD_H) / 2.0),
+                    64, pedal_icon, pedalStatusColor);
+
+      // 조향 신호: the torque sent to the EPS (0..300), its level as the bar.
+      const QRect c_steer = cell(2, 0);
+      cellTitle(c_steer, "조향 신호");
+      cellValue(c_steer, QString::number(steer_torque), QColor(255, 255, 255, 245), 7);
+      cellBar(c_steer, steer_ratio);
+
+      const QRect c_acc = cell(3, 0);
+      cellTitle(c_acc, "ACC");
+      cellValue(c_acc, acc_bool ? "ON" : "OFF",
+                acc_bool ? QColor(120, 255, 120, 200) : QColor(254, 32, 32, 200));
+
+      // Row 2: TR, 페달 강도, 자동 출발, LKAS. TR, 페달 강도 and 자동 출발
+      // take taps (hitTrTile / hitPedalTile / hitAutoLaunchTile).
+      const QRect c_tr = cell(0, 1);
+      cellTitle(c_tr, tr_label);
+      cellValue(c_tr, tr_str, QColor(120, 255, 120, 200));
+      tr_tile_rect_ = c_tr;
+      tr_tile_drawn_t_ = millis_since_boot();
+
+      const QRect c_profile = cell(1, 1);
+      cellTitle(c_profile, ai_pedal_auto ? "페달 AUTO" : "페달 강도");
+      cellValue(c_profile, ai_pedal_profile, aiProfileColor);
+      pedal_tile_rect_ = c_profile;
       pedal_tile_drawn_t_ = millis_since_boot();
 
-      // 자동 출발, right of 페달 강도 on its row (below 조향 신호). Shows and,
-      // on a tap, flips the Community "Activate stop accel boost" toggle
-      // (ActiveStopAccelBoost). Matched to 페달 강도: same size_ref and scale.
-      // On the 1880 x 1040 HUD it spans 338..478 x 435..575; the left blinker
-      // band starts right of it (drawTurnSignals).
-      const int auto_launch_x = scol_r + SD + SGAP_X;
-      statusCircle(auto_launch_x, speed_row, "자동 출발", auto_launch_on_ ? "ON" : "OFF",
-                   auto_launch_on_ ? QColor(120, 255, 120, 220) : QColor(254, 32, 32, 220),
-                   "HIGH", 1.17f, 0.10f);
-      auto_launch_tile_rect_ = QRect(auto_launch_x - SD / 2, speed_row - SD / 2, SD, SD);
+      // 자동 출발: the Community "Activate stop accel boost" toggle
+      // (ActiveStopAccelBoost); a tap flips it.
+      const QRect c_launch = cell(2, 1);
+      cellTitle(c_launch, "자동 출발");
+      cellValue(c_launch, auto_launch_on_ ? "ON" : "OFF",
+                auto_launch_on_ ? QColor(120, 255, 120, 220) : QColor(254, 32, 32, 220));
+      auto_launch_tile_rect_ = c_launch;
       auto_launch_tile_drawn_t_ = millis_since_boot();
 
-      statusCircle(scol_l, speed_row,
-                   tr_label, tr_str, QColor(120, 255, 120, 200), "8.88");
-      tr_tile_rect_ = QRect(scol_l - SD / 2, speed_row - SD / 2, SD, SD);
-      tr_tile_drawn_t_ = millis_since_boot();
-      // 페달 상태: no label, a ring in the state's colour and one large
-      // standard icon (design G, chosen 2026-11-25), so it reads at a glance.
-      {
-        p.setPen(Qt::NoPen);
-        p.setBrush(blackColor(200));
-        p.drawEllipse(scol_r - SD / 2, speed_row_top - SD / 2, SD, SD);
-        p.save();
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(pedalStatusColor, 8));
-        p.drawEllipse(QPointF(scol_r, speed_row_top), SD / 2 - 6, SD / 2 - 6);
-        p.restore();
-        drawPedalIcon(p, QPointF(scol_r, speed_row_top), SD * 5 / 7, pedal_icon,
-                      pedalStatusColor);
-      }
-
-      // 조향 신호, right of 페달 상태 on the same row and in the same style as
-      // 페달 신호: red ring filling with the torque sent to the EPS (0..300),
-      // the value in the middle. Sized against "300" so a three-digit value
-      // stays inside the ring.
-      statusRing(scol_r + SD + SGAP_X, speed_row_top, "조향 신호",
-                 QString::number(steer_torque), steer_ratio, "300", 0.10f, 1.40f);
-
-      // ACC right of 조향 신호, LKAS right of 자동 출발 (2026-11-28, on
-      // request; they used to sit in the right-hand status block). The left
-      // turn arrow moved right by this column's width to stay clear of LKAS.
-      const int acc_lkas_x = auto_launch_x + SD + SGAP_X;
-      statusCircle(acc_lkas_x, speed_row_top, "ACC", acc_bool ? "ON" : "OFF",
-                   acc_bool ? QColor(120, 255, 120, 200) : QColor(254, 32, 32, 200), "OFF");
-      statusCircle(acc_lkas_x, speed_row, "LKAS", lkas_str, lkas_color, "OFF");
+      const QRect c_lkas = cell(3, 1);
+      cellTitle(c_lkas, "LKAS");
+      cellValue(c_lkas, lkas_str, lkas_color);
+      p.setPen(Qt::NoPen);
+      p.setBrush(Qt::NoBrush);
       paint_profile::sub_mark(paint_profile::BI_TILES);
     }
   }
