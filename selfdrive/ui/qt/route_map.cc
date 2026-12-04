@@ -49,6 +49,9 @@ constexpr double FONT_K = 1.15;
 constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 130;   // the bottom strip holds the bar
 // Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
 // what drawTileText fits), over a 30 px bar (on request).
+// The turn view's 도로·동·장소 names: 15% larger than the rest (2026-12-04, on
+// request); their boxes and steps grow with them, so they still keep apart.
+constexpr double ZOOM_LABEL_K = 1.15;
 constexpr int STRIP_H = 120;   // 104 before the 15% larger fonts
 constexpr int STRIP_FONT = 56,   // 49 * FONT_K
               BAR_H = 30, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
@@ -786,6 +789,7 @@ public:
   // Up to four named roads, the car's own left to its tag: on the road or just
   // beside it, about 170 px from the point (on the junction they cover it).
   void zoom_roads(const std::vector<NamedRoad> &named, const QString &own, const QPointF &point) {
+    const double K = ZOOM_LABEL_K;
     std::map<QString, std::pair<int, std::vector<QPointF>>> by_name;   // best class, sample points
     for (const auto &nr : named) {
       if (nr.name == own) continue;
@@ -800,7 +804,7 @@ public:
     std::vector<std::pair<int, QString>> order;
     for (const auto &e : by_name) order.emplace_back(e.second.first, e.first);
     std::sort(order.begin(), order.end());
-    const QFont f = label_font(31);
+    const QFont f = label_font((int)std::lround(31 * K));
     const QFontMetricsF fm(f);
     int used = 0;
     for (const auto &o : order) {
@@ -810,12 +814,12 @@ public:
         return std::abs(std::hypot(a.x() - point.x(), a.y() - point.y()) - 170.) <
                std::abs(std::hypot(b.x() - point.x(), b.y() - point.y()) - 170.);
       });
-      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 40;
+      const double lw = fm.horizontalAdvance(o.second) + 2, lh = 40 * K;
       bool done = false;
       for (const auto &q : at) {
-        for (double dy : {0., -40., 40.}) {
+        for (double dy : {0., -lh, lh}) {
           const QRectF b(q.x() - lw / 2, q.y() + dy - lh / 2, lw, lh);
-          if (!free(b, 4)) continue;
+          if (!free(b, 4 * K)) continue;
           text(b, o.second, f, QColor(255, 214, 120));
           done = true;
           break;
@@ -849,7 +853,8 @@ public:
       if (in.n >= 30) ins.push_back(std::move(in));   // a sliver of it: no name
     }
     std::sort(ins.begin(), ins.end(), [](const In &a, const In &b) { return a.n > b.n; });
-    const QFont f = label_font(31);
+    const double K = ZOOM_LABEL_K;
+    const QFont f = label_font((int)std::lround(31 * K));
     const QFontMetricsF fm(f);
     int used = 0;
     for (auto &in : ins) {
@@ -860,10 +865,10 @@ public:
       std::sort(in.pts.begin(), in.pts.end(), [&](const QPointF &a, const QPointF &b) {
         return std::hypot(a.x() - mid.x(), a.y() - mid.y()) < std::hypot(b.x() - mid.x(), b.y() - mid.y());
       });
-      const double lw = fm.horizontalAdvance(in.name) + 2, lh = 42;
+      const double lw = fm.horizontalAdvance(in.name) + 2, lh = 42 * K;
       for (const auto &q : in.pts) {
         const QRectF b(q.x() - lw / 2, q.y() - lh / 2, lw, lh);
-        if (!free(b, 6)) continue;
+        if (!free(b, 6 * K)) continue;
         text(b, in.name, f, QColor(190, 196, 206));
         seen.insert(in.name);
         used++;
@@ -884,16 +889,17 @@ public:
       cands.push_back(&pl);
     }
     std::sort(cands.begin(), cands.end(), [](const Place *a, const Place *b) { return a->rank < b->rank; });
-    const QFont f = label_font(29);
+    const double K = ZOOM_LABEL_K;
+    const QFont f = label_font((int)std::lround(29 * K));
     const QFontMetricsF fm(f);
     int used = 0;
     for (const Place *pl : cands) {
       if (used >= 3) break;
       const QPointF q = v.m2px(pl->m);
-      const double lw = fm.horizontalAdvance(pl->name) + 2, lh = 40;
-      for (double dy : {0., -29., 29., -57., 57.}) {
+      const double lw = fm.horizontalAdvance(pl->name) + 2, lh = 40 * K;
+      for (double dy : {0., -29 * K, 29 * K, -57 * K, 57 * K}) {
         const QRectF b(q.x() - lw / 2, q.y() + dy - lh / 2, lw, lh);
-        if (!free(b, 6)) continue;
+        if (!free(b, 6 * K)) continue;
         text(b, pl->name, f, QColor(235, 240, 246));
         used++;
         break;
