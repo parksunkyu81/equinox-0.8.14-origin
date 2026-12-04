@@ -487,16 +487,28 @@ void OnroadAlerts::paintEvent(QPaintEvent *event) {
 
     const bool prompt = (atc_left || atc_right) || alert.type.startsWith("atcTurnSlowdown/") ||
                         alert.status == cereal::ControlsState::AlertStatus::USER_PROMPT;
-    p.setPen(QPen(prompt ? QColor(0xDA, 0x6F, 0x25) : QColor(0x17, 0x86, 0x44), 5));
-    p.setBrush(QColor(0, 0, 0, 165));
+    // Solid colour boxes, chosen 2026-12-04 from five styles on day / night
+    // drive frames (the black box with only a coloured rim did not stand out):
+    // navigation prompts amber with black text, turn / lane change green with
+    // white text and a drop shadow.
+    p.setPen(QPen(QColor(0, 0, 0, 200), 3));
+    p.setBrush(prompt ? QColor(255, 196, 0, 245) : QColor(0, 175, 85, 245));
     p.drawRoundedRect(box, 24, 24);
-    p.setPen(Qt::white);
+    const QColor c1 = prompt ? QColor(15, 15, 15) : QColor(255, 255, 255);
+    const QColor c2 = prompt ? QColor(40, 40, 40) : QColor(255, 255, 255, 230);
+    auto boxText = [&](const QRect &r, const QString &t, const QColor &c) {
+      if (!prompt) {
+        p.setPen(QColor(0, 0, 0, 160));
+        p.drawText(r.translated(2, 2), Qt::AlignCenter, t);
+      }
+      p.setPen(c);
+      p.drawText(r, Qt::AlignCenter, t);
+    };
     configFont(p, "Open Sans", s1, "Bold");
-    p.drawText(QRect(box.x(), box.y() + 18, box.width(), h1), Qt::AlignCenter, alert.text1);
+    boxText(QRect(box.x(), box.y() + 18, box.width(), h1), alert.text1, c1);
     if (two) {
-      configFont(p, "Open Sans", s2, "Regular");
-      p.setPen(QColor(255, 255, 255, 220));
-      p.drawText(QRect(box.x(), box.y() + 18 + h1, box.width(), h2), Qt::AlignCenter, alert.text2);
+      configFont(p, "Open Sans", s2, "SemiBold");
+      boxText(QRect(box.x(), box.y() + 18 + h1, box.width(), h2), alert.text2, c2);
     }
     return;
   }
