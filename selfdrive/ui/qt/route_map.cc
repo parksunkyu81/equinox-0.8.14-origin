@@ -46,15 +46,15 @@ constexpr int MAX_TILES = 2500;          // a longer route draws on the overview
 // (RIGHT_COLUMN_K in onroad.h): label_font scales every size by FONT_K, and the
 // bottom strip grows to hold its larger text.
 constexpr double FONT_K = 1.15;
-constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 130;   // the bottom strip holds the bar
-// Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
-// what drawTileText fits), over a 30 px bar (on request).
+constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 86;   // STRIP_H + 10
 // The turn view's 도로·동·장소 names: 15% larger than the rest (2026-12-04, on
 // request); their boxes and steps grow with them, so they still keep apart.
 constexpr double ZOOM_LABEL_K = 1.15;
-constexpr int STRIP_H = 120;   // 104 before the 15% larger fonts
-constexpr int STRIP_FONT = 56,   // 49 * FONT_K
-              BAR_H = 30, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
+// Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
+// what drawTileText fits). Its progress bar went on 2026-12-04 (on request),
+// and the strip lost the bar's 30 px and the 14 px gap above it.
+constexpr int STRIP_H = 76;
+constexpr int STRIP_FONT = 56;   // 49 * FONT_K
 constexpr float RETINT_PX = 3.f;         // re-tint the driven part after this much growth
 constexpr int RADIUS = 18;
 
@@ -1428,19 +1428,23 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     cp.setPen(Qt::NoPen);
     cp.setBrush(QColor(10, 12, 16));
     cp.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
-    const int bx0 = 28, bx1 = w - 28, by = h - BAR_BOTTOM - BAR_H;   // by: the bar's top
-    cp.setBrush(QColor(255, 255, 255, 50));
-    cp.drawRoundedRect(QRectF(bx0, by, bx1 - bx0, BAR_H), BAR_H / 2, BAR_H / 2);
-    cp.setBrush(ROUTE_AHEAD);
-    cp.drawRoundedRect(QRectF(bx0, by, (bx1 - bx0) * frac, BAR_H), BAR_H / 2, BAR_H / 2);
+    const int bx0 = 28, bx1 = w - 28;
     QFont f("Open Sans");
-    f.setPixelSize(STRIP_FONT);
     f.setStyleName("Bold");
+    // STRIP_FONT, smaller in 2 px steps until km and percent keep 20 px apart
+    // ("150.0 / 406.3 km" ran into "37%").
+    for (int px = STRIP_FONT; px >= 40; px -= 2) {
+      f.setPixelSize(px);
+      const QFontMetricsF fm(f);
+      if (fm.horizontalAdvance(km) + 20 + fm.horizontalAdvance(pct) <= bx1 - bx0) break;
+    }
     cp.setFont(f);
+    // Digits' ink centred in the strip.
+    const qreal base = h - STRIP_H / 2. + QFontMetricsF(f).tightBoundingRect("0").height() / 2.;
     cp.setPen(Qt::white);
-    cp.drawText(QPointF(bx0, by - BAR_TEXT_GAP), km);
+    cp.drawText(QPointF(bx0, base), km);
     cp.setPen(ROUTE_AHEAD);
-    cp.drawText(QPointF(bx1 - cp.fontMetrics().horizontalAdvance(pct), by - BAR_TEXT_GAP), pct);
+    cp.drawText(QPointF(bx1 - cp.fontMetrics().horizontalAdvance(pct), base), pct);
     // Rounded corners: keep only what lies inside the rounded box, then the border.
     cp.end();
     round_corners(st.composite, st.mask);
