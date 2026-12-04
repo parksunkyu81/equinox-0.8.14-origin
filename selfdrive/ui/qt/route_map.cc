@@ -50,6 +50,9 @@ constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 130;   // the bottom s
 // Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
 // what drawTileText fits), over a 30 px bar (on request).
 constexpr int STRIP_H = 120;   // 104 before the 15% larger fonts
+// The turn view's strip ("좌회전까지 120m", one line, no bar): 15% under
+// STRIP_H (2026-12-04, on request).
+constexpr int ZOOM_STRIP_H = 102;
 constexpr int STRIP_FONT = 56,   // 49 * FONT_K
               BAR_H = 30, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
 constexpr float RETINT_PX = 3.f;         // re-tint the driven part after this much growth
@@ -636,7 +639,8 @@ QFont label_font(int px) {
 
 class Labels {
 public:
-  Labels(QPainter &painter, const QSize &size, const QPolygonF &line) : p(painter), w(size.width()), h(size.height()) {
+  Labels(QPainter &painter, const QSize &size, const QPolygonF &line, int strip_h = STRIP_H)
+      : p(painter), w(size.width()), h(size.height()), strip(strip_h) {
     for (int i = 0; i + 1 < line.size(); i++) {
       const QPointF d = line[i + 1] - line[i];
       const int n = std::max(1, (int)(std::hypot(d.x(), d.y()) / 4.));
@@ -649,7 +653,7 @@ public:
   // Inside the map part of the box, off the route (the car arrow is 14 px
   // either side of it) and off every other label.
   bool free(const QRectF &b, double pad) const {
-    if (b.left() < 8 || b.top() < 8 || b.right() > w - 8 || b.bottom() > h - STRIP_H - 4) return false;
+    if (b.left() < 8 || b.top() < 8 || b.right() > w - 8 || b.bottom() > h - strip - 4) return false;
     const QRectF grown = b.adjusted(-pad, -pad, pad, pad);
     for (const auto &t : taken) {
       if (grown.intersects(t)) return false;
@@ -673,7 +677,7 @@ public:
     QRectF spot;
     QPointF near;
     for (int x = 9; x + size.width() <= w - 9; x += 6) {
-      for (int y = 9; y + size.height() <= h - STRIP_H - 4; y += 6) {
+      for (int y = 9; y + size.height() <= h - strip - 4; y += 6) {
         const QPointF q(std::clamp(pt.x(), (double)x, x + size.width()), std::clamp(pt.y(), (double)y, y + size.height()));
         const double d = std::hypot(q.x() - pt.x(), q.y() - pt.y());
         if (d >= best) continue;
@@ -851,7 +855,7 @@ public:
       }
       In in{0, a.name, {}};
       for (int x = 20; x < w - 20; x += 12) {
-        for (int y = 20; y < h - STRIP_H - 16; y += 12) {
+        for (int y = 20; y < h - strip - 16; y += 12) {
           if (px.contains(QPointF(x, y))) in.pts.emplace_back(x, y);
         }
       }
@@ -887,7 +891,7 @@ public:
     std::vector<const Place *> cands;
     for (const auto &pl : all) {
       const QPointF q = v.m2px(pl.m);
-      if (q.x() < 0 || q.x() > w || q.y() < 0 || q.y() > h - STRIP_H) continue;
+      if (q.x() < 0 || q.x() > w || q.y() < 0 || q.y() > h - strip) continue;
       QString base = pl.name;
       if (base.endsWith(QString::fromUtf8("동")) && base.size() > 2) base.chop(1);
       if (std::any_of(seen.begin(), seen.end(), [&](const QString &s) { return s.startsWith(base); })) continue;
@@ -929,7 +933,7 @@ private:
   }
 
   QPainter &p;
-  const int w, h;
+  const int w, h, strip;   // strip: the bottom strip labels keep off
   std::vector<QPointF> samples;   // the route every 4 px
   std::vector<QRectF> taken;
 };
@@ -1108,7 +1112,7 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
     x0 = std::min(x0, x); x1 = std::max(x1, x);
     y0 = std::min(y0, y); y1 = std::max(y1, y);
   }
-  const double aw = size.width() - 2 * ZOOM_PAD, ah = size.height() - STRIP_H - 2 * ZOOM_PAD;
+  const double aw = size.width() - 2 * ZOOM_PAD, ah = size.height() - ZOOM_STRIP_H - 2 * ZOOM_PAD;
   v.scale = std::min({aw / std::max(x1 - x0, 50.), ah / std::max(y1 - y0, 50.), ZOOM_MAX_SCALE});
   const double mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
   v.cx = mx * v.ca + my * v.sa;
@@ -1124,7 +1128,7 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
     std::vector<NamedRoad> named;
     // Tiles under the whole picture, the strip included.
     View bv = v;
-    render_background(p, r, bv, QSize(size.width(), size.height() + STRIP_H), named, st->tiles, true);
+    render_background(p, r, bv, QSize(size.width(), size.height() + ZOOM_STRIP_H), named, st->tiles, true);
     // The whole route, so it runs off the picture rather than ending in it.
     QPolygonF line;
     const int a = std::max(0, index_at(r.cum, s0) - 40), b = std::min((int)r.xy.size() - 1, index_at(r.cum, s1) + 40);
@@ -1148,7 +1152,7 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
     // (draw_zoom puts the car's own road · 동 beside the arrow).
     {
       const QPointF pt_px = v.m2px(pt);
-      Labels labels(p, size, line);
+      Labels labels(p, size, line, ZOOM_STRIP_H);
       labels.reserve(QRectF(pt_px.x() - 18, pt_px.y() - 18, 36, 36));
       // The badge's corner (draw_zoom), at its widest text.
       double bw = 0;
@@ -1201,11 +1205,11 @@ void build_zoom(std::shared_ptr<RouteMapView::State> st, QSize size, int id, uin
     const int w = size.width(), h = size.height();
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(10, 12, 16));
-    p.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
+    p.drawRect(QRect(0, h - ZOOM_STRIP_H, w, ZOOM_STRIP_H));
     p.setFont(label_font(44));
     p.setPen(Qt::white);
     const char *what = fork ? (right ? "오른쪽 분기까지" : "왼쪽 분기까지") : (right ? "우회전까지" : "좌회전까지");
-    p.drawText(QRect(28, h - STRIP_H, w - 56, STRIP_H), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(what));
+    p.drawText(QRect(28, h - ZOOM_STRIP_H, w - 56, ZOOM_STRIP_H), Qt::AlignLeft | Qt::AlignVCenter, QString::fromUtf8(what));
   }
   QImage mask;
   round_corners(img, mask);
@@ -1241,7 +1245,7 @@ bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t 
       for (int i = 0; i <= k; i++) done << z.px[i];
       done << point_at(z.px, z.cum, s);
       cp.save();
-      cp.setClipRect(QRect(2, 2, w - 4, h - STRIP_H - 2));
+      cp.setClipRect(QRect(2, 2, w - 4, h - ZOOM_STRIP_H - 2));
       cp.setBrush(Qt::NoBrush);
       cp.setPen(QPen(ROUTE_DONE, 16, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
       cp.drawPolyline(done);
@@ -1265,7 +1269,7 @@ bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t 
     cp.drawText(badge, Qt::AlignCenter, text);
     cp.setFont(label_font(52));
     cp.setPen(QColor(255, 170, 60));
-    cp.drawText(QRect(28, h - STRIP_H, w - 56, STRIP_H), Qt::AlignRight | Qt::AlignVCenter,
+    cp.drawText(QRect(28, h - ZOOM_STRIP_H, w - 56, ZOOM_STRIP_H), Qt::AlignRight | Qt::AlignVCenter,
                 QString("%1 m").arg(bucket * 10));
   }
   p.drawImage(box.topLeft(), st.zoom_composite);
@@ -1310,7 +1314,7 @@ bool draw_zoom(QPainter &p, const QRect &box, RouteMapView::State &st, uint32_t 
         return QRectF(side > 0 ? cl.x() + 42 : cl.x() - 42 - pw, cl.y() - ph / 2 + dy, pw, ph);
       };
       auto clear_at = [&](const QRectF &b) {
-        if (b.left() < 6 || b.top() < 6 || b.right() > box.width() - 6 || b.bottom() > box.height() - STRIP_H - 4) return false;
+        if (b.left() < 6 || b.top() < 6 || b.right() > box.width() - 6 || b.bottom() > box.height() - ZOOM_STRIP_H - 4) return false;
         const QRectF g = b.adjusted(-4, -4, 4, 4);
         for (const auto &t : z.label_rects) {
           if (g.intersects(t)) return false;
