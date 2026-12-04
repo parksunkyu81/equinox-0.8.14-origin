@@ -601,6 +601,8 @@ void NvgWindow::initializeGL() {
   }
 
   // Turn-info box icons (assets/navigation/).
+  // Since 2026-12-04 filled orange with a black rim (chosen on request from
+  // white, orange, orange + white rim and orange + black rim).
   // carrot draws turn_l / turn_r / lane_change_l / lane_change_r / turn_u.
   {
     constexpr int TURN_ICON = 140;
