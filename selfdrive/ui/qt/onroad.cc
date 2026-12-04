@@ -615,7 +615,8 @@ void NvgWindow::initializeGL() {
     // leather rim with a red 12 o'clock band, three spokes, gold bowtie hub,
     // transparent between the spokes) replaces it.
     constexpr int WHEEL_FACE_RING = 7;
-    const int wheel_icon_size = radius * 6 / 5 - 2 * WHEEL_FACE_RING;
+    // The disc is 10% larger since 2026-12-04 (see wheel_d); the icon follows it.
+    const int wheel_icon_size = radius * 6 / 5 * 11 / 10 - 2 * WHEEL_FACE_RING;
     ic_wheel = QPixmap("../assets/images/wheel_chevy.png").scaled(wheel_icon_size, wheel_icon_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
   }
 
@@ -1731,7 +1732,11 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
   // diameter to read at a glance without disturbing any of the others. Its
   // own diameter, not `radius`, drives the anchors below, so the WHEEL_GAP
   // clearances hold at the new size and only the bar gives up the width.
-  const int wheel_d = radius * 6 / 5;   // 116 -> 139
+  // 2026-12-04, on request: the wheel (disc and icon) another 10% larger,
+  // 139 -> 152. The angle badge under it keeps its place (wheel_base_d), so it
+  // still ends 10 px off the HUD's bottom; the disc comes 7 px nearer to it.
+  const int wheel_base_d = radius * 6 / 5;   // 116 -> 139
+  const int wheel_d = wheel_base_d * 11 / 10;
   // drawSteerGauge strokes the bar with a round cap, so the ink reaches half
   // the stroke width past the path's endpoint. Measure the gap from that
   // visual edge: at a 16 px gap measured from the endpoint the cap actually
@@ -2260,7 +2265,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     int angle_left = x - angle_w / 2;
     if (speed_panel_right_ > 0) angle_left = std::max(angle_left, speed_panel_right_ + 10);
     angle_left = std::clamp(angle_left, 12, std::max(12, width() - angle_w - 12));
-    QRect angle_rect(angle_left, wheel_cy + wheel_d / 2 + 10, angle_w, angle_h);
+    QRect angle_rect(angle_left, wheel_cy + wheel_base_d / 2 + 10, angle_w, angle_h);
 
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0, 0, 0, 160));
