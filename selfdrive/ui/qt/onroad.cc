@@ -3687,7 +3687,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     const QString atc = QString::fromUtf8(nda.getAtcType().cStr());
     if (!atc.isEmpty() && !atc.startsWith("none")) {
       QColor fill(0, 228, 48);                                       // acting
-      if (atc.contains("prepare")) fill = QColor(0, 255, 0, 100);    // not yet in range
+      if (atc.contains("prepare")) fill = QColor(20, 110, 230);     // not yet in range: blue (was faint green, 2026-12-04)
       else if (atc.contains("canceled")) fill = QColor(150, 150, 150, 170);
       p.setPen(QPen(QColor(0, 0, 0), 1));
       p.setBrush(fill);
