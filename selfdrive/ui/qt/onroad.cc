@@ -1441,9 +1441,10 @@ void NvgWindow::drawConfidenceGauge(QPainter &p, int cx, int top_y, int bottom_y
   const int half_span = (bottom_y - top_y) * 48 / 100;   // 0.5 * 1.2 * 0.8
   top_y = mid - half_span;
   bottom_y = mid + half_span;
-  // Then moved down by a fifth of its own height (2026-12-04, on request):
-  // y 794..1040, down to the HUD's bottom edge, never past it.
-  const int shift = std::min((bottom_y - top_y) / 5, std::max(0, height() - bottom_y));
+  // Then moved down by a fifth of its own height and back up a tenth
+  // (2026-12-04, on request): a tenth down in all, y 770..1015, never past
+  // the HUD's bottom edge.
+  const int shift = std::min((bottom_y - top_y) / 10, std::max(0, height() - bottom_y));
   top_y += shift;
   bottom_y += shift;
 
