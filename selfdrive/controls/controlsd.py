@@ -2271,7 +2271,7 @@ class Controls:
             # Taking the min keeps it from ever adding pedal.
             corner_lift = bool(predictive_enabled and (steer_sat_lift or pre_corner_lift) and
                                not self.stop_accel_boost_active)
-            corner_lift_scale = self.corner_lift_speed_hold.update(corner_lift, CS.aEgo, DT_CTRL)
+            corner_lift_scale = self.corner_lift_speed_hold.update(corner_lift, CS.aEgo, DT_CTRL, CS.vEgo)
             self.corner_lift_last = corner_lift
             self.corner_lift_scale_last = corner_lift_scale
             self.predictive_coast_pedal_scale = min(self.predictive_coast_pedal_scale,
