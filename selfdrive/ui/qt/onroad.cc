@@ -2307,15 +2307,17 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
 
       const int nda_w = std::max(badge_min_w, angle_fm.horizontalAdvance(nda_text) + 38);
       const int nda_h = angle_h;
-      // Above the wheel again, centred on it (2026-12-04, on request; from
-      // 11-28 it sat above the speed-limit board). Kept off the speed panel
-      // and board to its left by the same rule as the angle badge below, and
-      // 16 px over the rim so the wheel's top marker (which straddles the
-      // rim) stays clear.
-      int nda_left = x - nda_w / 2;
-      if (speed_panel_right_ > 0) nda_left = std::max(nda_left, speed_panel_right_ + 10);
+      // Above the speed-limit board, centred on it, 10 px over its top
+      // (2026-12-04, on request; it sat above the wheel earlier the same day).
+      // drawSpeedLimit runs earlier in drawHud and publishes the board's top
+      // (speed_board_top_). A long label is kept clear of the NDA/HDA badge
+      // to its left: that badge's right edge + 10.
+      const int board_cx = SPEED_BOARD_X + SPEED_BOARD_DRAWN_W / 2;
+      const int nda_badge_right = NDA_BADGE_X + (SPEED_BOARD_DRAWN_W + (int)std::lround(120 * SPEED_GROUP_K)) / 2;
+      int nda_left = std::max(board_cx - nda_w / 2, nda_badge_right + 10);
       nda_left = std::clamp(nda_left, 12, std::max(12, width() - nda_w - 12));
-      QRect nda_rect(nda_left, wheel_cy - wheel_d / 2 - 16 - nda_h, nda_w, nda_h);
+      const int board_top = speed_board_top_ > 0 ? speed_board_top_ : wheel_cy - wheel_d / 2;
+      QRect nda_rect(nda_left, board_top - 10 - nda_h, nda_w, nda_h);
 
       p.setBrush(QColor(0, 0, 0, 160));
       p.drawRoundedRect(nda_rect, 10, 10);
