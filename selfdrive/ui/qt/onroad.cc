@@ -2464,8 +2464,19 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       // 페달 상태: the state's standard icon in its colour (design G).
       const QRect c_state = cell(1, 0);
       cellTitle(c_state, "페달 상태");
-      drawPedalIcon(p, QPointF(c_state.center().x(), c_state.top() + HEAD_H + (CELL_H - HEAD_H) / 2.0),
-                    64, pedal_icon, pedalStatusColor);
+      // The icon's ink fills the body under the title but for ICON_PAD each
+      // side (2026-12-04, on request; it was a fixed 64 px box). Each kind
+      // gets the box size that makes its own ink that tall: the arrows' ink
+      // is 16/24 of the box, the double chevron's 14/24, the ring and its side arcs ~0.65.
+      {
+        constexpr int ICON_PAD = 8;
+        const float ink_h = (CELL_H - HEAD_H) - 2 * ICON_PAD;
+        float box = ink_h * 24.f / 16.f;
+        if (pedal_icon == PedalIcon::Boost) box = ink_h * 24.f / 14.f;
+        else if (pedal_icon == PedalIcon::Brake || pedal_icon == PedalIcon::Hold) box = ink_h / 0.65f;
+        drawPedalIcon(p, QPointF(c_state.center().x(), c_state.top() + HEAD_H + (CELL_H - HEAD_H) / 2.0),
+                      box, pedal_icon, pedalStatusColor);
+      }
 
       // 조향 신호: the torque sent to the EPS (0..300), its level as the bar.
       // At the 300 cap the body below the title turns orange (2026-12-04).
