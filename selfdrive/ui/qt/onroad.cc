@@ -2370,17 +2370,31 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       fit_cache->insert(key, pt);
       return pt;
     };
-    // One value size for every cell, fitted to the widest value any cell
-    // shows ("HIGH"), so the eight values read as one set and a change of
-    // state never resizes one.
-    const int value_pt = fitPt("HIGH", 52, CELL_W - 18);
-    static int value_ink_h = 0;
-    static int value_ink_pt = 0;
-    if (value_ink_pt != value_pt) {
-      configFont(p, "Open Sans", value_pt, "Bold");
-      value_ink_h = QFontMetrics(p.font()).tightBoundingRect("8").height();
-      value_ink_pt = value_pt;
-    }
+    // Values as large as their cell allows, like the 페달 상태 icon
+    // (2026-12-04, on request; one 52-pt-capped size fitted to "HIGH" before).
+    // Each cell's size is fitted to the widest value that cell can show
+    // (`widest`), so a change of state never resizes it. The ink is at most
+    // the body under the title less VALUE_PAD each side, or above the level
+    // bar where the cell has one.
+    constexpr int VALUE_PAD = 8;
+    constexpr int BAR_ROOM = 19;    // the level bar's band at the cell's bottom (cellBar)
+    struct ValueFit { int pt; int ink_h; };
+    auto valueFit = [&](const QString &widest, int max_ink_h) -> ValueFit {
+      static auto *cache = new QHash<QString, ValueFit>;
+      const QString key = widest + QChar(0x1f) + QString::number(max_ink_h);
+      const auto it = cache->constFind(key);
+      if (it != cache->constEnd()) return *it;
+      const int pt_w = fitPt(widest, 140, CELL_W - 2 * VALUE_PAD);
+      int pt = pt_w, ink_h = 0;
+      for (; pt > 12; pt--) {
+        configFont(p, "Open Sans", pt, "Bold");
+        ink_h = QFontMetrics(p.font()).tightBoundingRect("8").height();
+        if (ink_h <= max_ink_h) break;
+      }
+      const ValueFit f{pt, ink_h};
+      cache->insert(key, f);
+      return f;
+    };
 
     // Centred in the title band by the ink of a fixed sample (one per size),
     // through the cached text path rather than a fresh layout every paint.
@@ -2394,12 +2408,15 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       const QRect ink = title_ink->value(pt);
       drawText(p, c.center().x(), c.top() + HEAD_H / 2 - (ink.top() + ink.height() / 2), label, 235);
     };
-    // Centred in the body below the title band by the ink of "8"; raised by
-    // lift where a level bar sits under it.
-    auto cellValue = [&](const QRect &c, const QString &value, QColor color, int lift = 0) {
-      configFont(p, "Open Sans", value_pt, "Bold");
-      const int body_cy = c.top() + HEAD_H + (c.height() - HEAD_H) / 2 - lift;
-      drawTextWithColor(p, c.center().x(), body_cy + value_ink_h / 2, value, color);
+    // Centred by the ink of "8" in the body below the title band, or in the
+    // part of it above the level bar (bar = true).
+    auto cellValue = [&](const QRect &c, const QString &value, QColor color, const QString &widest,
+                         bool bar = false) {
+      const int top = c.top() + HEAD_H + VALUE_PAD;
+      const int bottom = c.top() + c.height() - VALUE_PAD - (bar ? BAR_ROOM : 0);
+      const ValueFit f = valueFit(widest, bottom - top);
+      configFont(p, "Open Sans", f.pt, "Bold");
+      drawTextWithColor(p, c.center().x(), (top + bottom) / 2 + f.ink_h / 2, value, color);
     };
     auto cellBar = [&](const QRect &c, float ratio) {
       const QRectF track(c.left() + 16, c.bottom() - 19, c.width() - 32, 8);
@@ -2457,7 +2474,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       pedal_max_str.sprintf("%.0f", comma_pedal * 100.0f);
       const QRect c_pedal_sig = cell(0, 0);
       cellTitle(c_pedal_sig, "페달 신호");
-      cellValue(c_pedal_sig, pedal_max_str, QColor(255, 255, 255, 245), 7);
+      cellValue(c_pedal_sig, pedal_max_str, QColor(255, 255, 255, 245), "100", true);
       cellBar(c_pedal_sig, comma_pedal_ratio);
       pedal_signal_tile_rect_ = c_pedal_sig;
 
@@ -2486,25 +2503,25 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
                    QColor(255, 140, 0, 230));
       }
       cellTitle(c_steer, "조향 신호");
-      cellValue(c_steer, QString::number(steer_torque), QColor(255, 255, 255, 245), 7);
+      cellValue(c_steer, QString::number(steer_torque), QColor(255, 255, 255, 245), "300", true);
       cellBar(c_steer, steer_ratio);
 
       const QRect c_acc = cell(3, 0);
       cellTitle(c_acc, "ACC");
       cellValue(c_acc, acc_bool ? "ON" : "OFF",
-                acc_bool ? QColor(120, 255, 120, 200) : QColor(254, 32, 32, 200));
+                acc_bool ? QColor(120, 255, 120, 200) : QColor(254, 32, 32, 200), "OFF");
 
       // Row 2: TR, 페달 강도, 자동 출발, LKAS. TR, 페달 강도 and 자동 출발
       // take taps (hitTrTile / hitPedalTile / hitAutoLaunchTile).
       const QRect c_tr = cell(0, 1);
       cellTitle(c_tr, tr_label);
-      cellValue(c_tr, tr_str, QColor(120, 255, 120, 200));
+      cellValue(c_tr, tr_str, QColor(120, 255, 120, 200), "8.88");
       tr_tile_rect_ = c_tr;
       tr_tile_drawn_t_ = millis_since_boot();
 
       const QRect c_profile = cell(1, 1);
       cellTitle(c_profile, ai_pedal_auto ? "페달 AUTO" : "페달 강도");
-      cellValue(c_profile, ai_pedal_profile, aiProfileColor);
+      cellValue(c_profile, ai_pedal_profile, aiProfileColor, "HIGH");
       pedal_tile_rect_ = c_profile;
       pedal_tile_drawn_t_ = millis_since_boot();
 
@@ -2513,13 +2530,13 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       const QRect c_launch = cell(2, 1);
       cellTitle(c_launch, "자동 출발");
       cellValue(c_launch, auto_launch_on_ ? "ON" : "OFF",
-                auto_launch_on_ ? QColor(120, 255, 120, 220) : QColor(254, 32, 32, 220));
+                auto_launch_on_ ? QColor(120, 255, 120, 220) : QColor(254, 32, 32, 220), "OFF");
       auto_launch_tile_rect_ = c_launch;
       auto_launch_tile_drawn_t_ = millis_since_boot();
 
       const QRect c_lkas = cell(3, 1);
       cellTitle(c_lkas, "LKAS");
-      cellValue(c_lkas, lkas_str, lkas_color);
+      cellValue(c_lkas, lkas_str, lkas_color, "OFF");
       p.setPen(Qt::NoPen);
       p.setBrush(Qt::NoBrush);
       paint_profile::sub_mark(paint_profile::BI_TILES);
