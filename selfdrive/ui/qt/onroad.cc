@@ -611,8 +611,9 @@ void NvgWindow::initializeGL() {
     // already cut to a circle with a transparent outside) replaces the wheel
     // picture. It fills the disc but for a WHEEL_FACE_RING px rim, so the
     // disc's green / black (hands-off / hands-on) still shows around it.
-    // 2026-12-04, on request: a Chevrolet wheel (wheel_chevy.png: rim, three
-    // spokes, gold bowtie hub, transparent between the spokes) replaces it.
+    // 2026-12-04, on request: a Chevrolet wheel (wheel_chevy.png: shaded
+    // leather rim with a red 12 o'clock band, three spokes, gold bowtie hub,
+    // transparent between the spokes) replaces it. The red marker stays.
     constexpr int WHEEL_FACE_RING = 7;
     const int wheel_icon_size = radius * 6 / 5 - 2 * WHEEL_FACE_RING;
     ic_wheel = QPixmap("../assets/images/wheel_chevy.png").scaled(wheel_icon_size, wheel_icon_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
