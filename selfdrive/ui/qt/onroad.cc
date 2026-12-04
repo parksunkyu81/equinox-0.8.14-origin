@@ -2973,6 +2973,27 @@ void NvgWindow::drawSpeed(QPainter &p) {
   configFont(p, "Inter", unifiedFont, "Bold");
   drawTextWithColor(p, panel_cx, baselineAt(panel_cy + lineGap), strApply, applyOrange);
 
+  // Thin dividers between the three numbers so each reads as its own row
+  // (2026-12-04, on request). Each sits halfway across the gap between the
+  // glyphs above and below it ("8" heights, so the lines never move with the
+  // value), 70% of the panel wide.
+  {
+    auto eightH = [&]() {
+      return cachedTextRect(textRectsFor(eight_tables, p.font()), QStringLiteral("8"),
+                            [&] { return QFontMetrics(p.font()).boundingRect("8"); }).height();
+    };
+    const int h_small = eightH();   // the Apply font is still set
+    configFont(p, "Inter", unifiedSpdFont, "Bold");
+    const int h_big = eightH();
+    const int cur_cy = panel_cy - cur_speed_lift;
+    const qreal y_top = ((panel_cy - lineGap + h_small / 2.0) + (cur_cy - h_big / 2.0)) / 2.0;
+    const qreal y_bot = ((cur_cy + h_big / 2.0) + (panel_cy + lineGap - h_small / 2.0)) / 2.0;
+    const qreal half_w = panelBg.width() * 0.35;
+    p.setPen(QPen(QColor(255, 255, 255, 110), 2, Qt::SolidLine, Qt::RoundCap));
+    p.drawLine(QPointF(panel_cx - half_w, y_top), QPointF(panel_cx + half_w, y_top));
+    p.drawLine(QPointF(panel_cx - half_w, y_bot), QPointF(panel_cx + half_w, y_bot));
+  }
+
   p.restore();
 }
 
