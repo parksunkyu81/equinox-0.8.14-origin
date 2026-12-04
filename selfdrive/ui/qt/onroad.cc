@@ -3643,12 +3643,23 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     }
   }
 
-  // row 1: guidance text
-  configFont(p, "Open Sans", 52, "Bold");
-  drawShadowText(p, tx, row1_base,
-                 QFontMetricsF(p.font()).elidedText(QString::fromUtf8(nda.getTbtMainText().cStr()),
-                                                    Qt::ElideRight, avail),
-                 white, false);
+  // Largest size from `from` down to `floor` (2 px steps) at which text fits
+  // the text column; the font is left set to it. The box lost 15% of its width
+  // on 2026-12-04 (on request), so the rows shrink before they elide.
+  auto fitRow = [&](const QString &text, int from, int floor) {
+    int px = from;
+    for (; px > floor; px -= 2) {
+      configFont(p, "Open Sans", px, "Bold");
+      if (QFontMetricsF(p.font()).horizontalAdvance(text) <= avail) break;
+    }
+    configFont(p, "Open Sans", px, "Bold");
+    return px;
+  };
+
+  // row 1: guidance text, 52 px down to 42, then elided
+  const QString tbt = QString::fromUtf8(nda.getTbtMainText().cStr());
+  fitRow(tbt, 52, 42);
+  drawShadowText(p, tx, row1_base, QFontMetricsF(p.font()).elidedText(tbt, Qt::ElideRight, avail), white, false);
 
   // row 3 (rows 2-3 when it needs two lines): camera tag, else the road name
   const QString sdi = QString::fromUtf8(nda.getSdiDescr().cStr());
@@ -3668,13 +3679,17 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     p.drawRoundedRect(QRectF(tx - 10, first_base - INK_UP, tw + 20, row3_base + INK_DOWN - (first_base - INK_UP)), 10, 10);
     for (int i = 0; i < lines.size(); i++) drawShadowText(p, tx, first_base + LINE * i, lines[i], white, false);
   } else if (!road.isEmpty()) {
+    fitRow(road, 50, 40);   // then elided
     drawShadowText(p, tx, row3_base, QFontMetricsF(p.font()).elidedText(road, Qt::ElideRight, avail), white, false);
   }
 
   // row 2: arrival time
   if (!two_line_tag) {
     // The time at 52 px, then the km left at the largest size from 46 px
-    // down to 40 px that fits beside it; "도착" goes first if none does.
+    // down to 40 px that fits beside it; "도착" goes first if none does. In
+    // the 551 px box (2026-12-04) "도착" does not fit beside the km, so the
+    // row reads "HH:mm (N km)" at full size every time rather than shrinking
+    // to a different size per trip.
     const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
     const QString km = go_dist < 10000 ? QString("(%1 km)").arg(go_dist / 1000.0, 0, 'f', 1)
                                        : QString("(%1 km)").arg(go_dist / 1000);

@@ -20,7 +20,7 @@ constexpr int RECORDER_GAP = 19;
 // Right-hand onroad column: turn-info box (carrot's spot) with the route map on
 // top of it, both this wide and this far off the right edge. Computed in
 // onroad.cc.
-constexpr int RIGHT_COLUMN_W = 648;
+constexpr int RIGHT_COLUMN_W = 551;   // 648 - 15% (2026-12-04, on request); the right edge stays
 constexpr int RIGHT_COLUMN_MARGIN = 21;
 // Thermal strip, over the 페달 신호 tile.
 // 2026-12-04, on request: the thermal strip and the traffic light beside it
