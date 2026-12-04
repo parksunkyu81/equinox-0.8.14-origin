@@ -507,7 +507,7 @@ void OnroadAlerts::paintEvent(QPaintEvent *event) {
     configFont(p, "Open Sans", s1, "Bold");
     boxText(QRect(box.x(), box.y() + 18, box.width(), h1), alert.text1, c1);
     if (two) {
-      configFont(p, "Open Sans", s2, "SemiBold");
+      configFont(p, "Open Sans", s2, "Bold");
       boxText(QRect(box.x(), box.y() + 18 + h1, box.width(), h2), alert.text2, c2);
     }
     return;
