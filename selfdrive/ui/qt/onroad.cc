@@ -3036,14 +3036,14 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
     nda_badge_cx_ = NDA_BADGE_X + S(210) / 2;
   }
 
-  // Where the NDA/HDA badge is drawn: centred in the space between the
-  // status-tile panel above and the speed panel below (2026-12-04, on
-  // request: it sat 8 px over the speed panel). nda_badge_top_ keeps the
-  // old box, which the speed panel's top is laid out from.
+  // Where the NDA/HDA badge is drawn: NDA_PANEL_GAP over the speed panel
+  // (2026-12-04, on request: 8 px sat too tight, centred between the tiles
+  // and the panel too far off it). nda_badge_top_ keeps the old box, which
+  // the speed panel's top is laid out from.
+  constexpr int NDA_PANEL_GAP = 16;
   auto ndaDrawTop = [&](int h) {
-    const int tiles_bottom = tile_anchor_top_ - TILE_BADGE_GAP;
     const int panel_top = speed_panel_top_ > 0 ? speed_panel_top_ : nda_badge_top_ + S(54) + S(10);
-    return std::max(0, tiles_bottom + (panel_top - tiles_bottom - h) / 2);
+    return std::max(0, panel_top - NDA_PANEL_GAP - h);
   };
 
   if (!show_sign && !show_cam_or_section && !show_road) {
