@@ -2466,7 +2466,12 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
                     64, pedal_icon, pedalStatusColor);
 
       // 조향 신호: the torque sent to the EPS (0..300), its level as the bar.
+      // At the 300 cap the body below the title turns orange (2026-12-04).
       const QRect c_steer = cell(2, 0);
+      if (steer_torque >= STEER_MAX_COUNTS) {
+        p.fillRect(QRect(c_steer.left() + 1, c_steer.top() + HEAD_H, c_steer.width() - 2, c_steer.height() - HEAD_H),
+                   QColor(255, 140, 0, 230));
+      }
       cellTitle(c_steer, "조향 신호");
       cellValue(c_steer, QString::number(steer_torque), QColor(255, 255, 255, 245), 7);
       cellBar(c_steer, steer_ratio);
