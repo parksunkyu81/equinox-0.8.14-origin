@@ -42,11 +42,16 @@ const char *OVERVIEW_FILE = "/data/media/0/minimap/overview_kr.bin";
 constexpr double TILE = 0.01;            // degrees, as in build_minimap_db.py
 constexpr double M_PER_DEG = 111320.0;   // as selfdrive/route_map.py
 constexpr int MAX_TILES = 2500;          // a longer route draws on the overview instead
-constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 114;   // the bottom strip holds the bar
+// Fonts are 15% larger since 2026-12-04 (on request), with the box 15% wider
+// (RIGHT_COLUMN_K in onroad.h): label_font scales every size by FONT_K, and the
+// bottom strip grows to hold its larger text.
+constexpr double FONT_K = 1.15;
+constexpr int PAD_L = 26, PAD_R = 26, PAD_T = 24, PAD_B = 130;   // the bottom strip holds the bar
 // Bottom strip: km and percent at the size of the 조향 신호 tile's number (49 px,
 // what drawTileText fits), over a 30 px bar (on request).
-constexpr int STRIP_H = 104;
-constexpr int STRIP_FONT = 49, BAR_H = 30, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
+constexpr int STRIP_H = 120;   // 104 before the 15% larger fonts
+constexpr int STRIP_FONT = 56,   // 49 * FONT_K
+              BAR_H = 30, BAR_BOTTOM = 12, BAR_TEXT_GAP = 14;
 constexpr float RETINT_PX = 3.f;         // re-tint the driven part after this much growth
 constexpr int RADIUS = 18;
 
@@ -624,7 +629,7 @@ double dist_to_polyline(const QPointF &q, const QPolygonF &poly) {
 
 QFont label_font(int px) {
   QFont f("Open Sans");
-  f.setPixelSize(px);
+  f.setPixelSize((int)std::lround(px * FONT_K));
   f.setStyleName("Bold");
   return f;
 }
@@ -1359,7 +1364,7 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
       p.setBrush(QColor(0, 0, 0, 160));
       p.drawRoundedRect(card, RADIUS, RADIUS);
       QFont f("Open Sans");
-      f.setPixelSize(26);
+      f.setPixelSize((int)std::lround(26 * FONT_K));
       p.setFont(f);
       p.setPen(QColor(220, 220, 220));
       p.drawText(card.adjusted(16, 0, -16, 0), Qt::AlignCenter | Qt::TextWordWrap,

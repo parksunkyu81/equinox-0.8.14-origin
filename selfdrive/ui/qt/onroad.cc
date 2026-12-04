@@ -625,7 +625,7 @@ void NvgWindow::initializeGL() {
   // white, orange, orange + white rim and orange + black rim).
   // carrot draws turn_l / turn_r / lane_change_l / lane_change_r / turn_u.
   {
-    constexpr int TURN_ICON = 140;
+    constexpr int TURN_ICON = (int)(140 * RIGHT_COLUMN_K + 0.5f);   // 161
     auto nav = [](const char *name) {
       return QPixmap(QString("../assets/navigation/%1.png").arg(name))
                .scaled(TURN_ICON, TURN_ICON, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -1607,7 +1607,7 @@ static QString ndaSafetyLabel(int cam_type) {
 // 2026-12-03 (on request): 300 -> 210 tall, the fonts unchanged; drawTurnInfo
 // puts its text in three rows beside the turn icon instead of under it.
 RightColumnLayout rightColumnLayout(int w, int h) {
-  constexpr int BOX_H = 210;
+  constexpr int BOX_H = (int)(210 * RIGHT_COLUMN_K + 0.5f);   // 242
   constexpr int INFO_CLEAR = 50 - BOTTOM_ROW_DROP;
   RightColumnLayout l;
   l.turn_box = QRect(w - RIGHT_COLUMN_MARGIN - RIGHT_COLUMN_W, h - 10 - BOX_H - INFO_CLEAR,
@@ -3607,23 +3607,27 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   if (!(go_dist > 0 && go_time > 0)) return;
 
   if (width() < 1200) return;                   // carrot skips narrow screens too
+  // Every size below is the 551 px box's, scaled by RIGHT_COLUMN_K (2026-12-04:
+  // the box 15% wider and taller, its fonts 15% larger).
+  auto K = [](qreal v) { return v * RIGHT_COLUMN_K; };
+  auto KF = [](int px) { return (int)std::lround(px * RIGHT_COLUMN_K); };
   const QRect box = rightColumnLayout(width(), height()).turn_box;
   const qreal x0 = box.left(), y0 = box.top();
   const qreal box_w = box.width(), box_h = box.height();
 
   // Left column: the ATC backdrop, the icon (TURN_ICON 140) and the distance.
-  constexpr qreal COL_PAD = 8, COL_W = 160;
+  const qreal COL_PAD = K(8), COL_W = K(160);
   const qreal col_cx = x0 + COL_PAD + COL_W / 2;
-  const qreal icon_cy = y0 + 6 + 70;            // icon top 6 px inside the box
-  const qreal dist_base = y0 + box_h - 16;
+  const qreal icon_cy = y0 + K(6) + K(70);      // icon top 6 px inside the box
+  const qreal dist_base = y0 + box_h - K(16);
   // Right column: three rows, baselines on the ink (Hangul ~0.82 em above the
   // baseline, digits ~0.72 em).
-  const qreal tx = x0 + COL_PAD + COL_W + 16;
-  const qreal tr = x0 + box_w - 18;             // right end of the text
+  const qreal tx = x0 + COL_PAD + COL_W + K(16);
+  const qreal tr = x0 + box_w - K(18);             // right end of the text
   const qreal avail = tr - tx;
-  const qreal row1_base = y0 + 54;              // 52 px: ink ~11..58
-  const qreal row2_base = y0 + 118;             // 56 px: ink ~72..123
-  const qreal row3_base = y0 + box_h - 20;      // 50 px: tag ~142..202
+  const qreal row1_base = y0 + K(54);             // 52 px: ink ~11..58
+  const qreal row2_base = y0 + K(118);            // 56 px: ink ~72..123
+  const qreal row3_base = y0 + box_h - K(20);     // 50 px: tag ~142..202
 
   p.save();
   p.setRenderHint(QPainter::Antialiasing);
@@ -3631,7 +3635,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
 
   p.setPen(QPen(QColor(255, 255, 255), 2));
   p.setBrush(QColor(0, 0, 0, 120));
-  p.drawRoundedRect(QRectF(x0, y0, box_w, box_h), 30, 30);
+  p.drawRoundedRect(QRectF(x0, y0, box_w, box_h), K(30), K(30));
 
   const QColor white(255, 255, 255);
 
@@ -3645,7 +3649,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
       else if (atc.contains("canceled")) fill = QColor(150, 150, 150, 170);
       p.setPen(QPen(QColor(0, 0, 0), 1));
       p.setBrush(fill);
-      p.drawRoundedRect(QRectF(x0 + COL_PAD, y0 + 6, COL_W, box_h - 12), 15, 15);
+      p.drawRoundedRect(QRectF(x0 + COL_PAD, y0 + K(6), COL_W, box_h - K(12)), K(15), K(15));
     }
 
     const QPixmap *icon = nullptr;
@@ -3665,8 +3669,8 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
       const QString t = turn_info == 6 ? QString("TG")
                       : turn_info == 8 ? QString("목적지")
                       : QString("감속:%1").arg(turn_info);
-      configFont(p, "Open Sans", 42, "Bold");
-      drawShadowText(p, col_cx, icon_cy + 14, t, white, true);
+      configFont(p, "Open Sans", KF(42), "Bold");
+      drawShadowText(p, col_cx, icon_cy + K(14), t, white, true);
     }
 
     const int dist = (int)nda.getXDistToTurn();
@@ -3675,10 +3679,10 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
                                     : QString("%1 km").arg(dist / 1000.0, 0, 'f', 1);
       // 52 px, smaller until it fits the column: "31.9 km" (a far fork on a
       // highway) ran 15 px past each side onto the road name (2026-12-03).
-      int dist_px = 52;
-      for (; dist_px > 34; dist_px -= 2) {
+      int dist_px = KF(52);
+      for (; dist_px > KF(34); dist_px -= 2) {
         configFont(p, "Open Sans", dist_px, "Bold");
-        if (QFontMetricsF(p.font()).horizontalAdvance(d) <= COL_W - 10) break;
+        if (QFontMetricsF(p.font()).horizontalAdvance(d) <= COL_W - K(10)) break;
       }
       configFont(p, "Open Sans", dist_px, "Bold");
       drawShadowText(p, col_cx, dist_base, d, white, true);
@@ -3700,28 +3704,28 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
 
   // row 1: guidance text, 52 px down to 42, then elided
   const QString tbt = QString::fromUtf8(nda.getTbtMainText().cStr());
-  fitRow(tbt, 52, 42);
+  fitRow(tbt, KF(52), KF(42));
   drawShadowText(p, tx, row1_base, QFontMetricsF(p.font()).elidedText(tbt, Qt::ElideRight, avail), white, false);
 
   // row 3 (rows 2-3 when it needs two lines): camera tag, else the road name
   const QString sdi = QString::fromUtf8(nda.getSdiDescr().cStr());
   const QString road = QString::fromUtf8(nda.getPosRoadName().cStr());
-  configFont(p, "Open Sans", 50, "Bold");
+  configFont(p, "Open Sans", KF(50), "Bold");
   bool two_line_tag = false;
   if (!sdi.isEmpty()) {
     const QFontMetricsF fm(p.font());
-    const QStringList lines = wrapTwoLines(fm, sdi, avail - 20);   // tag pads 10 px a side
+    const QStringList lines = wrapTwoLines(fm, sdi, avail - K(20));   // tag pads 10 px a side
     two_line_tag = lines.size() > 1;
-    constexpr qreal LINE = 60, INK_UP = 48, INK_DOWN = 12;   // 50 px Hangul, tag padding included
+    const qreal LINE = K(60), INK_UP = K(48), INK_DOWN = K(12);   // 50 px Hangul, tag padding included
     const qreal first_base = row3_base - LINE * (lines.size() - 1);
     qreal tw = 0;
     for (const auto &l : lines) tw = std::max(tw, fm.horizontalAdvance(l));
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0, 228, 48));
-    p.drawRoundedRect(QRectF(tx - 10, first_base - INK_UP, tw + 20, row3_base + INK_DOWN - (first_base - INK_UP)), 10, 10);
+    p.drawRoundedRect(QRectF(tx - K(10), first_base - INK_UP, tw + K(20), row3_base + INK_DOWN - (first_base - INK_UP)), K(10), K(10));
     for (int i = 0; i < lines.size(); i++) drawShadowText(p, tx, first_base + LINE * i, lines[i], white, false);
   } else if (!road.isEmpty()) {
-    fitRow(road, 50, 40);   // then elided
+    fitRow(road, KF(50), KF(40));   // then elided
     drawShadowText(p, tx, row3_base, QFontMetricsF(p.font()).elidedText(road, Qt::ElideRight, avail), white, false);
   }
 
@@ -3735,9 +3739,9 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
     const QString km = go_dist < 10000 ? QString("(%1 km)").arg(go_dist / 1000.0, 0, 'f', 1)
                                        : QString("(%1 km)").arg(go_dist / 1000);
-    constexpr qreal KM_GAP = 10;
+    const qreal KM_GAP = K(10);
     QString time = eta.toString("HH:mm") + " 도착";
-    configFont(p, "Open Sans", 52, "Bold");
+    configFont(p, "Open Sans", KF(52), "Bold");
     qreal time_w = QFontMetricsF(p.font()).horizontalAdvance(time);
     int km_px = 0;
     for (int pass = 0; pass < 2 && km_px == 0; pass++) {
@@ -3745,11 +3749,11 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
         time = eta.toString("HH:mm");
         time_w = QFontMetricsF(p.font()).horizontalAdvance(time);
       }
-      for (int px = 46; px >= 40; px -= 2) {
+      for (int px = KF(46); px >= KF(40); px -= 2) {
         configFont(p, "Open Sans", px, "Bold");
         if (time_w + KM_GAP + QFontMetricsF(p.font()).horizontalAdvance(km) <= avail) { km_px = px; break; }
       }
-      configFont(p, "Open Sans", 52, "Bold");
+      configFont(p, "Open Sans", KF(52), "Bold");
     }
     drawShadowText(p, tx, row2_base, time, white, false);
     if (km_px > 0) {
