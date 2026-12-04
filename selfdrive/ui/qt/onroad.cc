@@ -613,7 +613,7 @@ void NvgWindow::initializeGL() {
     // disc's green / black (hands-off / hands-on) still shows around it.
     // 2026-12-04, on request: a Chevrolet wheel (wheel_chevy.png: shaded
     // leather rim with a red 12 o'clock band, three spokes, gold bowtie hub,
-    // transparent between the spokes) replaces it. The red marker stays.
+    // transparent between the spokes) replaces it.
     constexpr int WHEEL_FACE_RING = 7;
     const int wheel_icon_size = radius * 6 / 5 - 2 * WHEEL_FACE_RING;
     ic_wheel = QPixmap("../assets/images/wheel_chevy.png").scaled(wheel_icon_size, wheel_icon_size, Qt::KeepAspectRatio, Qt::SmoothTransformation);
@@ -2229,14 +2229,8 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // The photo turns with the wheel; smooth sampling keeps it from jagging.
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
     p.drawPixmap(-ic_wheel.width() / 2, -ic_wheel.height() / 2, ic_wheel);
-    // The top marker rides on the rim now that the photo fills the inside.
-    // 9 px radius with a 3 px white ring (2026-12-01, on request: the old
-    // 3.5 px dot was lost against the photo). Centred on the rim line, where
-    // the old dot sat, so it straddles the disc's edge.
-    constexpr qreal MARK_R = 9.0;
-    p.setPen(QPen(QColor(255, 255, 255, 240), 3));
-    p.setBrush(QColor(255, 40, 40, 255));
-    p.drawEllipse(QPointF(0, -(wheel_d / 2.0 - 3.5)), MARK_R, MARK_R);
+    // No separate top marker: the icon's red 12 o'clock band shows the
+    // rotation (the red dot was removed 2026-12-04, on request).
     p.restore();
 
     // Angle readout, centred under the wheel. The icon shows direction and
