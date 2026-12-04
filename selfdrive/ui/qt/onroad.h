@@ -26,8 +26,9 @@ constexpr int RIGHT_COLUMN_MARGIN = 21;
 // 2026-12-04, on request: the thermal strip and the traffic light beside it
 // shrink to the status-tile panel's width under them (THERMAL_ROW_W, 4 cells
 // of 126), and the strip's readings sit closer together.
-constexpr int THERMAL_ROW_W = 504;
-constexpr int THERMAL_W = 275;   // was 372
+// Later the same day both grew 10% with the panel's cells (139 wide).
+constexpr int THERMAL_ROW_W = 556;   // 4 cells of 139
+constexpr int THERMAL_W = 303;   // 275 + 10%
 constexpr int THERMAL_H = 74;    // was 89
 struct RightColumnLayout {
   QRect turn_box;

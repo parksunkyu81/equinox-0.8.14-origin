@@ -2347,7 +2347,10 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // columns. The two signal cells (페달 신호, 조향 신호) show their level
     // as a red bar under the value instead of the old ring. Taps hit the
     // same cells as before (pedal_tile_rect_ and the others are the cells).
-    constexpr int CELL = 126;
+    // 2026-12-04, on request: 10% wider and 5% taller than the 126 px
+    // squares (139 x 132); the panel's bottom stays, it grows upward.
+    constexpr int CELL_W = 139;
+    constexpr int CELL_H = 132;
     constexpr int HEAD_H = 38;      // title band
     constexpr int PANEL_R = 12;     // panel corner radius
     constexpr int PANEL_GAP = 19;   // the old block's clearance, for the badge gap below
@@ -2370,7 +2373,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // One value size for every cell, fitted to the widest value any cell
     // shows ("HIGH"), so the eight values read as one set and a change of
     // state never resizes one.
-    const int value_pt = fitPt("HIGH", 52, CELL - 18);
+    const int value_pt = fitPt("HIGH", 52, CELL_W - 18);
     static int value_ink_h = 0;
     static int value_ink_pt = 0;
     if (value_ink_pt != value_pt) {
@@ -2382,7 +2385,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // Centred in the title band by the ink of a fixed sample (one per size),
     // through the cached text path rather than a fresh layout every paint.
     auto cellTitle = [&](const QRect &c, const QString &label) {
-      const int pt = fitPt(label, 24, CELL - 12);
+      const int pt = fitPt(label, 24, CELL_W - 12);
       configFont(p, "Open Sans", pt, "Bold");
       static auto *title_ink = new QHash<int, QRect>;
       if (!title_ink->contains(pt)) {
@@ -2422,11 +2425,11 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       constexpr int EDGE_MARGIN = 30;
       // Then 13% of its own height lower (2026-12-04, on request: 10%, then
       // 3% more), 33 px.
-      const int tp_bottom = tile_anchor_top_ - NDA_BADGE_GAP + (2 * CELL * 13 + 50) / 100;
-      const int tp_top = tp_bottom - 2 * CELL;
+      const int tp_bottom = tile_anchor_top_ - NDA_BADGE_GAP + (2 * 126 * 13 + 50) / 100;   // 33 px, as before the resize
+      const int tp_top = tp_bottom - 2 * CELL_H;
       const int tp_left = EDGE_MARGIN;
-      auto cell = [&](int col, int row) { return QRect(tp_left + col * CELL, tp_top + row * CELL, CELL, CELL); };
-      const QRect panel(tp_left, tp_top, 4 * CELL, 2 * CELL);
+      auto cell = [&](int col, int row) { return QRect(tp_left + col * CELL_W, tp_top + row * CELL_H, CELL_W, CELL_H); };
+      const QRect panel(tp_left, tp_top, 4 * CELL_W, 2 * CELL_H);
 
       p.save();
       p.setRenderHint(QPainter::Antialiasing);
@@ -2437,13 +2440,13 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       p.drawPath(panel_path);
       p.setClipPath(panel_path);
       for (int row = 0; row < 2; row++) {
-        p.fillRect(QRect(tp_left, tp_top + row * CELL, 4 * CELL, HEAD_H), QColor(60, 64, 70, 235));
+        p.fillRect(QRect(tp_left, tp_top + row * CELL_H, 4 * CELL_W, HEAD_H), QColor(60, 64, 70, 235));
       }
       p.setPen(QPen(QColor(255, 255, 255, 45), 2));
       for (int row = 0; row < 2; row++) {
         for (int col = 1; col < 4; col++) {
-          const int line_x = tp_left + col * CELL;
-          p.drawLine(line_x, tp_top + row * CELL + 6, line_x, tp_top + (row + 1) * CELL - 6);
+          const int line_x = tp_left + col * CELL_W;
+          p.drawLine(line_x, tp_top + row * CELL_H + 6, line_x, tp_top + (row + 1) * CELL_H - 6);
         }
       }
       p.setClipping(false);
@@ -2461,7 +2464,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       // 페달 상태: the state's standard icon in its colour (design G).
       const QRect c_state = cell(1, 0);
       cellTitle(c_state, "페달 상태");
-      drawPedalIcon(p, QPointF(c_state.center().x(), c_state.top() + HEAD_H + (CELL - HEAD_H) / 2.0),
+      drawPedalIcon(p, QPointF(c_state.center().x(), c_state.top() + HEAD_H + (CELL_H - HEAD_H) / 2.0),
                     64, pedal_icon, pedalStatusColor);
 
       // 조향 신호: the torque sent to the EPS (0..300), its level as the bar.
