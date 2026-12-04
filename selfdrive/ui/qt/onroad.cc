@@ -393,7 +393,8 @@ static constexpr int BOTTOM_ROW_DROP = 43;
 // smaller (SPEED_GROUP_K), shrunk toward the group's bottom-left corner (x 15,
 // the panel's bottom edge), so the group still sits on the HUD's bottom margin.
 // The wheel, the steering bar, the gauge and the pedal tiles above keep their
-// places: the wheel anchors to WHEEL_ANCHOR_X, the group's old right edge, and
+// places: the wheel anchored to the group's old right edge (x 472; since
+// 2026-12-05 it sits beside the board instead, see drawBottomIcons), and
 // the tiles to tile_anchor_top_ / tile_anchor_cx_, the badge's old box.
 static constexpr qreal SPEED_GROUP_K = 0.85;
 static constexpr int SPEED_GROUP_X = 15;
@@ -404,12 +405,10 @@ static constexpr qreal SPEED_PANEL_W_1 = 220.0 * 1.10 * 0.8 * 1.2;
 static constexpr qreal SPEED_PANEL_W = SPEED_PANEL_W_1 * SPEED_GROUP_K;
 static constexpr int SPEED_BOARD_DRAWN_W = (int)(SPEED_BOARD_W * SPEED_GROUP_K + 0.5);
 static constexpr int SPEED_BOARD_X = SPEED_GROUP_X + (int)SPEED_PANEL_W + SPEED_BOARD_PANEL_GAP;
-// The group's right edge before SPEED_GROUP_K (x 472): the wheel's anchor.
 // Gap between the status-tile panel's bottom and the NDA/HDA badge's
 // full-size box (tile_anchor_top_), shared by drawBottomIcons and
 // drawSpeedLimit.
 static constexpr int TILE_BADGE_GAP = 39;
-static constexpr int WHEEL_ANCHOR_X = SPEED_GROUP_X + (int)SPEED_PANEL_W_1 + SPEED_BOARD_PANEL_GAP + SPEED_BOARD_W;
 // The NDA/HDA badge keeps its pre-swap column (centred on the old board).
 static constexpr int NDA_BADGE_X = SPEED_GROUP_X;
 
@@ -1749,8 +1748,15 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
   // 20 until the box narrowed by 40 px on its left (2026-12-02): widened by the
   // same 40 so the bar and the gauge keep their place and length.
   constexpr int GAUGE_BOX_GAP = 60;
+  // 2026-12-05, on request: the wheel and its angle badge moved left, to
+  // WHEEL_GAP right of the speed-limit board (the group's drawn right edge,
+  // speed_panel_right_), instead of the group's pre-shrink edge
+  // (x 472). The wider of the disc and the badge sets the gap.
+  configFont(p, "Open Sans", 43, "Bold");   // the angle badge's font, below
+  const int angle_badge_w = QFontMetrics(p.font()).horizontalAdvance("-888°") + 38;
+  const int wheel_unit_w = std::max(wheel_d, angle_badge_w);
   const int wheel_cx = (speed_panel_right_ > 0
-                        ? WHEEL_ANCHOR_X + WHEEL_GAP + wheel_d / 2
+                        ? speed_panel_right_ + WHEEL_GAP + wheel_unit_w / 2
                         : icon_start_x);
   const int bar_left = wheel_cx + wheel_d / 2 + WHEEL_GAP + BAR_CAP;
   // Half the length the bar had before the turn-info box arrived (on request,
