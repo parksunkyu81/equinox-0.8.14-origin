@@ -3620,7 +3620,7 @@ static void drawShadowText(QPainter &p, qreal x, qreal y, const QString &text,
 //   1  the guidance text
 //   2  arrival time ("12.5분" dropped: it did not fit beside the km at 56 px),
 //      and since 2026-12-04 the km left beside it in a smaller font that
-//      shrinks to fit, so the time is never cut ("13:02 도착 (132 km)")
+//      shrinks to fit (time 52 px, km 46-40 px), so neither is cut ("13:02 도착 (132 km)")
 //   3  the camera description (green tag), else the road name
 // A camera description too long for one row (19 of the 69, e.g. 어린이 보호구역
 // (스쿨존 시작 구간)) wraps onto rows 2-3 and hides row 2 while it is shown.
@@ -3759,14 +3759,14 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
 
   // row 2: arrival time
   if (!two_line_tag) {
-    // The time at 56 px, then the km left at the largest size from 46 px
-    // down to 34 px that fits beside it; "도착" goes first if none does.
+    // The time at 52 px, then the km left at the largest size from 46 px
+    // down to 40 px that fits beside it; "도착" goes first if none does.
     const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
     const QString km = go_dist < 10000 ? QString("(%1 km)").arg(go_dist / 1000.0, 0, 'f', 1)
                                        : QString("(%1 km)").arg(go_dist / 1000);
-    constexpr qreal KM_GAP = 12;
+    constexpr qreal KM_GAP = 10;
     QString time = eta.toString("HH:mm") + " 도착";
-    configFont(p, "Open Sans", 56, "Bold");
+    configFont(p, "Open Sans", 52, "Bold");
     qreal time_w = QFontMetricsF(p.font()).horizontalAdvance(time);
     int km_px = 0;
     for (int pass = 0; pass < 2 && km_px == 0; pass++) {
@@ -3774,11 +3774,11 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
         time = eta.toString("HH:mm");
         time_w = QFontMetricsF(p.font()).horizontalAdvance(time);
       }
-      for (int px = 46; px >= 34; px -= 2) {
+      for (int px = 46; px >= 40; px -= 2) {
         configFont(p, "Open Sans", px, "Bold");
         if (time_w + KM_GAP + QFontMetricsF(p.font()).horizontalAdvance(km) <= avail) { km_px = px; break; }
       }
-      configFont(p, "Open Sans", 56, "Bold");
+      configFont(p, "Open Sans", 52, "Bold");
     }
     drawShadowText(p, tx, row2_base, time, white, false);
     if (km_px > 0) {
