@@ -388,12 +388,24 @@ static constexpr int BOTTOM_ROW_DROP = 43;
 // badge (and the pedal tiles stacked above it) stays where it was, at the left.
 // speed_panel_right_ is published as the group's right edge (the board's), so
 // the wheel and everything else anchored to it keeps its old place (x 472).
+//
+// 2026-12-04, on request: the NDA/HDA badge, the panel and the board are 15%
+// smaller (SPEED_GROUP_K), shrunk toward the group's bottom-left corner (x 15,
+// the panel's bottom edge), so the group still sits on the HUD's bottom margin.
+// The wheel, the steering bar, the gauge and the pedal tiles above keep their
+// places: the wheel anchors to WHEEL_ANCHOR_X, the group's old right edge, and
+// the tiles to tile_anchor_top_ / tile_anchor_cx_, the badge's old box.
+static constexpr qreal SPEED_GROUP_K = 0.85;
 static constexpr int SPEED_GROUP_X = 15;
-static constexpr int SPEED_BOARD_W = 210;
+static constexpr int SPEED_BOARD_W = 210;   // before SPEED_GROUP_K
 static constexpr int SPEED_BOARD_PANEL_GAP = 15;
 // Speed panel width: 220 content * 1.10 * 0.8 (2026-11-22 narrowing) * 1.2 bg.
-static constexpr qreal SPEED_PANEL_W = 220.0 * 1.10 * 0.8 * 1.2;
+static constexpr qreal SPEED_PANEL_W_1 = 220.0 * 1.10 * 0.8 * 1.2;
+static constexpr qreal SPEED_PANEL_W = SPEED_PANEL_W_1 * SPEED_GROUP_K;
+static constexpr int SPEED_BOARD_DRAWN_W = (int)(SPEED_BOARD_W * SPEED_GROUP_K + 0.5);
 static constexpr int SPEED_BOARD_X = SPEED_GROUP_X + (int)SPEED_PANEL_W + SPEED_BOARD_PANEL_GAP;
+// The group's right edge before SPEED_GROUP_K (x 472): the wheel's anchor.
+static constexpr int WHEEL_ANCHOR_X = SPEED_GROUP_X + (int)SPEED_PANEL_W_1 + SPEED_BOARD_PANEL_GAP + SPEED_BOARD_W;
 // The NDA/HDA badge keeps its pre-swap column (centred on the old board).
 static constexpr int NDA_BADGE_X = SPEED_GROUP_X;
 
@@ -1726,7 +1738,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
   // same 40 so the bar and the gauge keep their place and length.
   constexpr int GAUGE_BOX_GAP = 60;
   const int wheel_cx = (speed_panel_right_ > 0
-                        ? speed_panel_right_ + WHEEL_GAP + wheel_d / 2
+                        ? WHEEL_ANCHOR_X + WHEEL_GAP + wheel_d / 2
                         : icon_start_x);
   const int bar_left = wheel_cx + wheel_d / 2 + WHEEL_GAP + BAR_CAP;
   // Half the length the bar had before the turn-info box arrived (on request,
@@ -2560,12 +2572,12 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // the badge up, so the pair nearest it stays put and the pedal pair stacks
     // above that. Skipped until drawSpeedLimit has published the badge's box
     // (it runs earlier in drawHud, and publishes even when it draws nothing).
-    if (nda_badge_top_ > 0) {
+    if (tile_anchor_top_ > 0) {
       // 20 px more air over the NDA/HDA badge than the right-hand block's
       // PANEL_GAP (2026-12-01, on request: the lower row sat right on the
       // badge). The record button follows the group up (placeRecorder).
       constexpr int NDA_BADGE_GAP = PANEL_GAP + 20;
-      const int speed_row = nda_badge_top_ - NDA_BADGE_GAP - SD / 2;
+      const int speed_row = tile_anchor_top_ - NDA_BADGE_GAP - SD / 2;
       const int speed_row_top = speed_row - SD - SGAP_Y;
       // Centred on the badge, but pushed right if that would take the left
       // column off the screen. The badge sits at x 30 with its centre at 135,
@@ -2576,7 +2588,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       // same trade the right-hand block makes against the screen edge.
       constexpr int EDGE_MARGIN = 30;
       const int group_w = SD * 2 + SGAP_X;
-      const int group_cx = std::max(nda_badge_cx_, EDGE_MARGIN + group_w / 2);
+      const int group_cx = std::max(tile_anchor_cx_, EDGE_MARGIN + group_w / 2);
       const int scol_l = group_cx - (SD + SGAP_X) / 2;
       const int scol_r = group_cx + (SD + SGAP_X) / 2;
 
@@ -2868,7 +2880,8 @@ void NvgWindow::drawSpeed(QPainter &p) {
   // that much shorter (341 -> ~301) and its three lines close up with it.
   // nda_badge_top_ comes from drawSpeedLimit on the previous paint (it runs
   // after this in drawHud) and is fixed for a given HUD size.
-  constexpr qreal NDA_BADGE_H = 54, NDA_PANEL_CLEAR = 10;
+  // Both at SPEED_GROUP_K, as drawSpeedLimit draws them (S(54), S(10)).
+  const qreal NDA_BADGE_H = std::lround(54 * SPEED_GROUP_K), NDA_PANEL_CLEAR = std::lround(10 * SPEED_GROUP_K);
   const qreal panel_bottom = bgFixed.bottom() + group_drop;
   qreal panel_top = bgFixed.top() + group_drop;
   if (nda_badge_top_ > 0) {
@@ -2893,13 +2906,13 @@ void NvgWindow::drawSpeed(QPainter &p) {
   speed_panel_cx_ = (int)panelBg.center().x();
   // The board now sits right of the panel, so the group's right edge is the
   // board's (see SPEED_GROUP_X).
-  speed_panel_right_ = SPEED_BOARD_X + SPEED_BOARD_W;
+  speed_panel_right_ = SPEED_BOARD_X + SPEED_BOARD_DRAWN_W;
   speed_panel_bottom_ = (int)std::lround(panelBg.top() + panelBg.height());
 
   // 패널 배경 (✅ 더 투명)
   p.setPen(Qt::NoPen);
   p.setBrush(panelBgColor);
-  p.drawRoundedRect(panelBg, 22, 22);
+  p.drawRoundedRect(panelBg, 22 * SPEED_GROUP_K, 22 * SPEED_GROUP_K);
 
   const int panel_cx = (int)panelContent.center().x();
 
@@ -2908,8 +2921,9 @@ void NvgWindow::drawSpeed(QPainter &p) {
   const int lineGap = (int)(panelContent.height() * 0.33);
 
   // 폰트
-  const int unifiedFont = 70;     // Cruise/Apply
-  const int unifiedSpdFont = 100;  // Current Speed
+  // 70 / 100 before SPEED_GROUP_K.
+  const int unifiedFont = (int)std::lround(70 * SPEED_GROUP_K);      // Cruise/Apply
+  const int unifiedSpdFont = (int)std::lround(100 * SPEED_GROUP_K);  // Current Speed
 
   // drawTextWithColor 는 y 를 베이스라인으로 쓴다. 숫자를 원하는 높이에
   // "가운데" 놓으려면 자기 글자 높이의 절반만큼 내려야 한다. 높이 기준은
@@ -3128,8 +3142,13 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
   // ============================================================
   // ✅ 15% 확대 스케일
   // ============================================================
-  const float k = 1.00f;
+  const float k = SPEED_GROUP_K;
   auto S = [&](int v) -> int { return (int)std::lround(v * k); };
+  // A y laid out at full size, moved as the group shrinks toward the speed
+  // panel's bottom edge (drawSpeed runs first and publishes it).
+  auto toGroupBottom = [&](int y) -> int {
+    return speed_panel_bottom_ > 0 ? (int)std::lround(speed_panel_bottom_ - (speed_panel_bottom_ - y) * k) : y;
+  };
 
   // ---- layout base ----
   const int x_start = SPEED_BOARD_X;
@@ -3146,10 +3165,16 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
   // against the road-limit board's geometry, and published before the early
   // return below, so the tiles hold one position instead of jumping between
   // board types or vanishing on a road with no published limit.
+  // Laid out at full size first: the pedal tiles keep anchoring to the
+  // badge's full-size box, then the road board and the badge shrink toward
+  // the panel's bottom edge.
+  int road_y_start = 0;
   {
-    const int road_needed_h = S(275);
-    const int road_max_shift = std::max(0, height() - (base_y_start + road_needed_h) - S(20));
-    const int road_y_start = base_y_start + std::clamp(desired_shift, 0, road_max_shift);
+    const int road_max_shift = std::max(0, height() - (base_y_start + 275) - 20);
+    const int road_y_start_1 = base_y_start + std::clamp(desired_shift, 0, road_max_shift);
+    tile_anchor_top_ = std::max(0, road_y_start_1 - 54 - 10);
+    tile_anchor_cx_ = NDA_BADGE_X + SPEED_BOARD_W / 2;
+    road_y_start = toGroupBottom(road_y_start_1);
     nda_badge_top_ = std::max(0, road_y_start - S(54) - S(10));
     // Where the road-type badge (drawBottomIcons) sits above: the road-limit
     // board's top when no board is drawn, the drawn board's top otherwise
@@ -3187,6 +3212,7 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
   const int max_shift = std::max(0, height() - (base_y_start + needed_h) - S(20));
   const int y_shift = std::clamp(desired_shift, 0, max_shift);
   int y_start = base_y_start + y_shift;
+  if (!show_sign && !show_cam_or_section) y_start = road_y_start;
 
   // A sign or camera board carries a distance pill under it, and the clamp
   // above left 50 px of empty road below that pill against the speed panel's

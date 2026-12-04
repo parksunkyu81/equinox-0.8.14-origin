@@ -155,6 +155,10 @@ protected:
   // it keep their place on the roads where no limit is being shown at all.
   int nda_badge_top_ = 0;
   int nda_badge_cx_ = 0;
+  // The badge's box before the speed group shrank to SPEED_GROUP_K
+  // (2026-12-04): the pedal tiles stacked above it keep this place.
+  int tile_anchor_top_ = 0;
+  int tile_anchor_cx_ = 0;
   // Top of the speed-limit board as drawSpeedLimit last placed it; the
   // road-type badge (drawBottomIcons) sits above it.
   int speed_board_top_ = 0;
