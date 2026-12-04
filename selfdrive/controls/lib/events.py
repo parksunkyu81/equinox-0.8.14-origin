@@ -329,9 +329,11 @@ def turn_in_progress_alert(CP: car.CarParams, sm: messaging.SubMaster, metric: b
 def atc_turn_slowdown_alert(CP: car.CarParams, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
   # Silent: the turn prompt already chimed. Shown in the centre box with the
   # lane alerts (onroad.cc OnroadAlerts), orange like the navigation prompts.
+  # Two lines like the other centre prompts (2026-12-04, on request): the one
+  # line "ATC 회전 목표 속도 (N km/h) 감속중" shrank to 34 px to fit the box.
   from selfdrive.controls.lib.atc_desire import SLOWDOWN_STATE
-  return Alert("ATC 회전 목표 속도 (%d km/h) 감속중" % SLOWDOWN_STATE.get("kph", 0), "",
-               AlertStatus.normal, AlertSize.small,
+  return Alert("ATC 회전 감속중", "목표 속도 %d km/h" % SLOWDOWN_STATE.get("kph", 0),
+               AlertStatus.normal, AlertSize.mid,
                Priority.LOW, VisualAlert.none, AudibleAlert.none, .1)
 
 
