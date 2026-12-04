@@ -1431,12 +1431,14 @@ void NvgWindow::drawConfidenceGauge(QPainter &p, int cx, int top_y, int bottom_y
   // a glance from the driver's seat rather than needing a look. The span grows
   // about its own centre, so the gauge stays centred on the same point and
   // still clears the temperature panel beside it (664..972 inside its
-  // 652..976).
+  // 652..976). Then 20% shorter (2026-12-04, on request): 0.5 * 1.2 * 0.8,
+  // still about the same centre, y 745..991 on the 1880 x 1040 HUD (was
+  // 715..1021).
   constexpr int TRACK_W = 41;   // 28 * 1.2 * 1.2
   constexpr int BALL_D = 64;    // 44 * 1.2 * 1.2
   constexpr int BALL_PEN = 10;  // black rim, drawn outside the fill
   const int mid = (top_y + bottom_y) / 2;
-  const int half_span = (bottom_y - top_y) * 6 / 10;   // 0.5 * 1.2
+  const int half_span = (bottom_y - top_y) * 48 / 100;   // 0.5 * 1.2 * 0.8
   top_y = mid - half_span;
   bottom_y = mid + half_span;
 
