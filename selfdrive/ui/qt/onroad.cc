@@ -405,6 +405,10 @@ static constexpr qreal SPEED_PANEL_W = SPEED_PANEL_W_1 * SPEED_GROUP_K;
 static constexpr int SPEED_BOARD_DRAWN_W = (int)(SPEED_BOARD_W * SPEED_GROUP_K + 0.5);
 static constexpr int SPEED_BOARD_X = SPEED_GROUP_X + (int)SPEED_PANEL_W + SPEED_BOARD_PANEL_GAP;
 // The group's right edge before SPEED_GROUP_K (x 472): the wheel's anchor.
+// Gap between the status-tile panel's bottom and the NDA/HDA badge's
+// full-size box (tile_anchor_top_), shared by drawBottomIcons and
+// drawSpeedLimit.
+static constexpr int TILE_BADGE_GAP = 39;
 static constexpr int WHEEL_ANCHOR_X = SPEED_GROUP_X + (int)SPEED_PANEL_W_1 + SPEED_BOARD_PANEL_GAP + SPEED_BOARD_W;
 // The NDA/HDA badge keeps its pre-swap column (centred on the old board).
 static constexpr int NDA_BADGE_X = SPEED_GROUP_X;
@@ -2412,7 +2416,8 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // its top (pedal_signal_tile_rect_).
     if (tile_anchor_top_ > 0) {
       // 20 px more air over the NDA/HDA badge than PANEL_GAP (2026-12-01).
-      constexpr int NDA_BADGE_GAP = PANEL_GAP + 20;
+      constexpr int NDA_BADGE_GAP = TILE_BADGE_GAP;   // PANEL_GAP + 20
+      static_assert(NDA_BADGE_GAP == PANEL_GAP + 20, "TILE_BADGE_GAP");
       constexpr int EDGE_MARGIN = 30;
       const int tp_bottom = tile_anchor_top_ - NDA_BADGE_GAP;
       const int tp_top = tp_bottom - 2 * CELL;
@@ -3031,6 +3036,16 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
     nda_badge_cx_ = NDA_BADGE_X + S(210) / 2;
   }
 
+  // Where the NDA/HDA badge is drawn: centred in the space between the
+  // status-tile panel above and the speed panel below (2026-12-04, on
+  // request: it sat 8 px over the speed panel). nda_badge_top_ keeps the
+  // old box, which the speed panel's top is laid out from.
+  auto ndaDrawTop = [&](int h) {
+    const int tiles_bottom = tile_anchor_top_ - TILE_BADGE_GAP;
+    const int panel_top = speed_panel_top_ > 0 ? speed_panel_top_ : nda_badge_top_ + S(54) + S(10);
+    return std::max(0, tiles_bottom + (panel_top - tiles_bottom - h) / 2);
+  };
+
   if (!show_sign && !show_cam_or_section && !show_road) {
     // No board: the NDA / HDA icon still shows that TmapNda is connected, in
     // the spot it had above the SPEED LIMIT board (nda_badge_top_, published
@@ -3039,7 +3054,7 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
       const int w = S(120);
       const int h = S(54);
       p.setOpacity(1.f);
-      p.drawPixmap(NDA_BADGE_X + (S(SPEED_BOARD_W) - w) / 2, nda_badge_top_, w, h,
+      p.drawPixmap(NDA_BADGE_X + (S(SPEED_BOARD_W) - w) / 2, ndaDrawTop(h), w, h,
                    (activeNDA == 1) ? ic_nda : ic_hda);
     }
     p.restore();
@@ -3083,10 +3098,9 @@ void NvgWindow::drawSpeedLimit(QPainter &p) {
   if (activeNDA > 0) {
     const int w = S(120);
     const int h = S(54);
-    const int top_margin = S(10);
     const int board_width = S(SPEED_BOARD_W);
     const int x_icon = NDA_BADGE_X + (board_width - w) / 2;
-    const int y_icon = std::max(0, y_start - h - top_margin);
+    const int y_icon = ndaDrawTop(h);
 
     p.setOpacity(1.f);
     p.drawPixmap(x_icon, y_icon, w, h, (activeNDA == 1) ? ic_nda : ic_hda);
