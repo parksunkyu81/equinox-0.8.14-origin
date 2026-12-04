@@ -601,6 +601,7 @@ void NvgWindow::initializeGL() {
     ic_nav_fork_l = nav("direction_fork_slight_left");
     ic_nav_fork_r = nav("direction_fork_slight_right");
     ic_nav_uturn = nav("direction_turn_uturn");
+    ic_nav_rotary = nav("direction_rotary");   // drawn here 2026-12-04: a ring entered from below, counter-clockwise
   }
 
 }
@@ -3699,6 +3700,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
       case 2: icon = &ic_nav_turn_r; break;
       case 3: icon = &ic_nav_fork_l; break;
       case 4: icon = &ic_nav_fork_r; break;
+      case 5: icon = &ic_nav_rotary; break;
       case 7: icon = &ic_nav_uturn; break;
       default: break;
     }
