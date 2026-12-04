@@ -752,26 +752,49 @@ public:
 
   // Up to six places within 90 px of the route, the bigger first.
   void places(const std::vector<Place> &all, const View &v, std::set<QString> seen) {
-    struct Cand { int rank; double d; QString name; QPointF q; };
+    struct Cand { int prio; double d; QString name; QPointF q; };
     std::vector<Cand> cands;
+    // Cities (rank 0) anywhere in the box, the rest within 90 px of the route
+    // (2026-12-04, on request: more 시 names on the whole map). A box over
+    // 50 km across names cities only, a 구 or 면 says little at that scale:
+    // 서울·광역시·세종 first, by their short names (대구광역시 -> 대구), then
+    // the others nearest the route.
+    const bool wide = w / v.scale > 50000.;
     for (const auto &pl : all) {
+      if (wide && pl.rank != 0) continue;
       const QPointF q = v.m2px(pl.m);
-      double d = 90.;
+      if (q.x() < 0 || q.x() > w || q.y() < 0 || q.y() > h - strip) continue;
+      double d = 1e9;
       for (const auto &s : samples) d = std::min(d, std::hypot(s.x() - q.x(), s.y() - q.y()));
-      if (d < 90.) cands.push_back({pl.rank, d, pl.name, q});
+      if (pl.rank != 0 && d >= 90.) continue;
+      QString name = pl.name;
+      int prio = pl.rank * 2 + 1;
+      if (wide) {
+        for (const char *suf : {"특별자치시", "특별시", "광역시"}) {
+          const QString u = QString::fromUtf8(suf);
+          if (name.endsWith(u) && name.size() > u.size()) {
+            name.chop(u.size());
+            prio = 0;
+            break;
+          }
+        }
+      }
+      cands.push_back({prio, d, name, q});
     }
-    std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.rank != b.rank ? a.rank < b.rank : a.d < b.d; });
+    std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.prio != b.prio ? a.prio < b.prio : a.d < b.d; });
     std::vector<QPointF> shown;
     for (const auto &c : cands) {
-      if (shown.size() >= 6) break;
+      if (shown.size() >= (wide ? 14u : 12u)) break;
       if (seen.count(c.name)) continue;
-      if (std::any_of(shown.begin(), shown.end(), [&](const QPointF &u) { return std::hypot(u.x() - c.q.x(), u.y() - c.q.y()) < 85.; })) continue;
-      const QFont f = label_font(c.rank <= 1 ? 33 : 29);
-      const double lw = QFontMetricsF(f).horizontalAdvance(c.name) + 2, lh = 40;
-      const QPointF shift[5] = {{0, 0}, {0, -22}, {0, 22}, {-40, 0}, {40, 0}};
+      const QFont f = label_font(wide ? (c.prio == 0 ? 33 : 28) : c.prio <= 3 ? 33 : 29);
+      const double lw = QFontMetricsF(f).horizontalAdvance(c.name) + 2, lh = wide && c.prio != 0 ? 36 : 40;
+      // The spot itself, then around it; free() keeps every name off the
+      // others, the tags and the route.
+      static const QPointF shift[13] = {{0, 0}, {0, -22}, {0, 22}, {-40, 0}, {40, 0}, {-40, -22}, {40, -22},
+                                        {-40, 22}, {40, 22}, {-70, 0}, {70, 0}, {0, -40}, {0, 40}};
       for (const auto &sh : shift) {
         const QRectF b(c.q + sh - QPointF(lw / 2, lh / 2), QSizeF(lw, lh));
-        if (!free(b, 8)) continue;
+        if (!free(b, 6)) continue;
         text(b, c.name, f, QColor(235, 240, 246));
         shown.push_back(c.q);
         seen.insert(c.name);
@@ -779,6 +802,7 @@ public:
       }
     }
   }
+
 
   // ---- The zoomed-in view's names (2026-12-03, on request: where the car is
   // and what is around it, none overlapping). Order of claim: the badge, the
@@ -1425,8 +1449,13 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
       cp.drawEllipse(v.m2px(st.route_xy.front()), 11, 11);
     }
     const int w = st.composite.width(), h = st.composite.height();
+    // The strip no longer blacks out the map under it (2026-12-04, on
+    // request): a light fade for contrast, the text outlined like the names.
+    QLinearGradient fade(0, h - STRIP_H, 0, h);
+    fade.setColorAt(0., QColor(10, 12, 16, 0));
+    fade.setColorAt(1., QColor(10, 12, 16, 130));
     cp.setPen(Qt::NoPen);
-    cp.setBrush(QColor(10, 12, 16));
+    cp.setBrush(fade);
     cp.drawRect(QRect(0, h - STRIP_H, w, STRIP_H));
     const int bx0 = 28, bx1 = w - 28;
     QFont f("Open Sans");
@@ -1441,10 +1470,18 @@ void RouteMapView::draw(QPainter &p, const QRect &box, const cereal::RoadLimitSp
     cp.setFont(f);
     // Digits' ink centred in the strip.
     const qreal base = h - STRIP_H / 2. + QFontMetricsF(f).tightBoundingRect("0").height() / 2.;
-    cp.setPen(Qt::white);
-    cp.drawText(QPointF(bx0, base), km);
-    cp.setPen(ROUTE_AHEAD);
-    cp.drawText(QPointF(bx1 - cp.fontMetrics().horizontalAdvance(pct), base), pct);
+    auto outlined = [&](const QPointF &at, const QString &t, const QColor &c) {
+      QPainterPath path;
+      path.addText(at, f, t);
+      cp.setBrush(Qt::NoBrush);
+      cp.setPen(QPen(QColor(10, 12, 16), 7, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      cp.drawPath(path);
+      cp.setPen(Qt::NoPen);
+      cp.setBrush(c);
+      cp.drawPath(path);
+    };
+    outlined(QPointF(bx0, base), km, Qt::white);
+    outlined(QPointF(bx1 - QFontMetricsF(f).horizontalAdvance(pct), base), pct, ROUTE_AHEAD);
     // Rounded corners: keep only what lies inside the rounded box, then the border.
     cp.end();
     round_corners(st.composite, st.mask);
