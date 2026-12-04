@@ -3735,21 +3735,22 @@ void NvgWindow::drawGpsStatus(QPainter &p) {
 // (selfdrive/controls/lib/traffic_light.py), nothing otherwise. Right edge at
 // `right`, bottom at `bottom`; drawThermal puts it right of the thermal strip,
 // on the strip's row.
-void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom) {
+// k scales the whole light (264 x 88 at 1).
+void NvgWindow::drawTrafficLight(QPainter &p, int right, int bottom, float k) {
   const int light = (*(uiState()->sm))["controlsState"].getControlsState().getTrafficState();
   if (light != 1 && light != 2) return;
-  const float w = 264, h = 88, x = right - w, y = bottom - h, r = 31;
+  const float w = 264 * k, h = 88 * k, x = right - w, y = bottom - h, r = 31 * k;
   static const QColor off(95, 94, 90);
   static const QColor on[3] = {QColor(226, 75, 74), QColor(239, 159, 39), QColor(99, 153, 34)};
   const int lit = light == 1 ? 0 : 2;
   p.save();
-  p.setPen(QPen(QColor(255, 255, 255, 90), 3));
+  p.setPen(QPen(QColor(255, 255, 255, 90), 3 * k));
   p.setBrush(QColor(44, 44, 42, 240));
-  p.drawRoundedRect(QRectF(x, y, w, h), 14, 14);
+  p.drawRoundedRect(QRectF(x, y, w, h), 14 * k, 14 * k);
   p.setPen(Qt::NoPen);
   for (int i = 0; i < 3; i++) {
     p.setBrush(i == lit ? on[i] : off);
-    p.drawEllipse(QPointF(x + w / 2 + (i - 1) * 82, y + h / 2), r, r);
+    p.drawEllipse(QPointF(x + w / 2 + (i - 1) * 82 * k, y + h / 2), r, r);
   }
   p.restore();
 }
@@ -3798,9 +3799,10 @@ void NvgWindow::drawThermal(QPainter &p) {
   // the 페달 신호 tile, left edges aligned, with the traffic light right of it.
   // =========================
   constexpr int STRIP_W = THERMAL_W;
-  const int pad = 16;
+  // Padding and gaps tightened with the 2026-12-04 shrink (16 / 12 before).
+  const int pad = 10;
   const int col_w = (STRIP_W - pad * 2) / 3;
-  const int value_label_gap = 12;
+  const int value_label_gap = 9;
 
   // Size the value font so the widest reading ("100%") fits its column with a
   // few px to spare; measured from fixed reference strings, never the live
@@ -3809,17 +3811,20 @@ void NvgWindow::drawThermal(QPainter &p) {
   // The fit and the two ink heights depend only on col_w, so they are worked
   // out once per width: the loop below used to run on every paint, up to 22
   // tightBoundingRect calls (glyph outlines) each time.
-  constexpr int LABEL_PT = 25;   // 22 + 15%
-  static int fit_col_w = -1, value_pt = 42, val_ink_h = 0, lab_ink_h = 0;
+  constexpr int LABEL_PT = 21;   // 25 before the 2026-12-04 shrink
+  // The widest reading's ink, a few px under the 85 px column so the three
+  // readings sit close but apart (96 in 113 px columns before).
+  constexpr int VALUE_FIT_W = 76;
+  static int fit_col_w = -1, value_pt = 36, val_ink_h = 0, lab_ink_h = 0;
   if (col_w != fit_col_w) {
     fit_col_w = col_w;
-    value_pt = 42;
+    value_pt = 36;
     for (; value_pt > 20; value_pt--) {
       configFont(p, "Open Sans", value_pt, "Bold");
       // Fitted to 96 px, what the 102 px columns of the 338 px strip allowed:
       // the strip grew 10% (2026-11-27, on request) and the font kept its
       // size, so the extra width is space between the readings.
-      if (QFontMetrics(p.font()).tightBoundingRect("100%").width() <= 96) break;
+      if (QFontMetrics(p.font()).tightBoundingRect("100%").width() <= VALUE_FIT_W) break;
     }
     // Ink heights, not line boxes: every string here is digits / caps with no
     // descender (see the note this replaced in git history).
@@ -3833,7 +3838,11 @@ void NvgWindow::drawThermal(QPainter &p) {
   // 1040 HUD the tile is x 30..170, y 326..466: the strip is x 30..402 and the
   // light 414..678, y 218..307 (RECORDER_GAP over the tile, like the record
   // button), under the clock line and over the lane alert box (y ~520).
-  constexpr int TRAFFIC_LIGHT_W = 264, TRAFFIC_LIGHT_H = 88, TRAFFIC_LIGHT_GAP = 12;
+  // The light fills the rest of THERMAL_ROW_W and is scaled to it.
+  constexpr int TRAFFIC_LIGHT_GAP = 10;
+  constexpr int TRAFFIC_LIGHT_W = THERMAL_ROW_W - THERMAL_W - TRAFFIC_LIGHT_GAP;
+  constexpr float TRAFFIC_LIGHT_K = TRAFFIC_LIGHT_W / 264.0f;
+  constexpr int TRAFFIC_LIGHT_H = (int)(88 * TRAFFIC_LIGHT_K + 0.5f);
   const int total_h = THERMAL_H;
   const int left = pedal_signal_tile_rect_.left();
   const int right = left + STRIP_W;
@@ -3842,7 +3851,7 @@ void NvgWindow::drawThermal(QPainter &p) {
 
   p.setPen(Qt::NoPen);
   p.setBrush(QColor(0, 0, 0, 150));
-  p.drawRoundedRect(QRect(left, top, STRIP_W, total_h), 16, 16);
+  p.drawRoundedRect(QRect(left, top, STRIP_W, total_h), 13, 13);
 
   const int value_base = text_top + val_ink_h;
   const int label_base = value_base + value_label_gap + lab_ink_h;
@@ -3890,7 +3899,7 @@ void NvgWindow::drawThermal(QPainter &p) {
   p.restore();
 
   drawTrafficLight(p, right + TRAFFIC_LIGHT_GAP + TRAFFIC_LIGHT_W,
-                   top + (total_h + TRAFFIC_LIGHT_H) / 2);
+                   top + (total_h + TRAFFIC_LIGHT_H) / 2, TRAFFIC_LIGHT_K);
 }
 
 

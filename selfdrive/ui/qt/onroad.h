@@ -23,8 +23,12 @@ constexpr int RECORDER_GAP = 19;
 constexpr int RIGHT_COLUMN_W = 648;
 constexpr int RIGHT_COLUMN_MARGIN = 21;
 // Thermal strip, over the 페달 신호 tile.
-constexpr int THERMAL_W = 372;   // 338 (2 x 140 + 14, +15%) + 10% for room between readings
-constexpr int THERMAL_H = 89;    // 77 px it started at, +15%
+// 2026-12-04, on request: the thermal strip and the traffic light beside it
+// shrink to the status-tile panel's width under them (THERMAL_ROW_W, 4 cells
+// of 126), and the strip's readings sit closer together.
+constexpr int THERMAL_ROW_W = 504;
+constexpr int THERMAL_W = 275;   // was 372
+constexpr int THERMAL_H = 74;    // was 89
 struct RightColumnLayout {
   QRect turn_box;
 };
@@ -133,7 +137,7 @@ protected:
 
   void drawMaxSpeed(QPainter &p);
   void drawSpeed(QPainter &p);
-  void drawTrafficLight(QPainter &p, int right, int bottom);
+  void drawTrafficLight(QPainter &p, int right, int bottom, float k = 1.0f);
   void drawBottomIcons(QPainter &p);
   void drawSteerGauge(QPainter &p, int cx, int cy, int w);
   void drawConfidenceGauge(QPainter &p, int cx, int top_y, int bottom_y);
