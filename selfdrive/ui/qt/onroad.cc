@@ -2818,16 +2818,18 @@ void NvgWindow::drawSpeed(QPainter &p) {
   // glyphs above and below it ("8" heights, so the lines never move with the
   // value), 70% of the panel wide.
   {
-    auto eightH = [&]() {
-      return cachedTextRect(textRectsFor(eight_tables, p.font()), QStringLiteral("8"),
-                            [&] { return QFontMetrics(p.font()).boundingRect("8"); }).height();
-    };
-    const int h_small = eightH();   // the Apply font is still set
+    // boundingRect("8") above is the font's whole line height, so it only
+    // sets the baselines. The glyph itself runs from baseline - cap height up
+    // to the baseline; place each line midway between the real ink edges
+    // (2026-12-04: the line-height version sat too high and cut into "N/A").
+    const int base_cruise = y_cruise;
+    const int base_apply = baselineAt(panel_cy + lineGap);   // Apply font still set
+    const qreal cap_small = QFontMetrics(p.font()).tightBoundingRect("8").height();
     configFont(p, "Inter", unifiedSpdFont, "Bold");
-    const int h_big = eightH();
-    const int cur_cy = panel_cy - cur_speed_lift;
-    const qreal y_top = ((panel_cy - lineGap + h_small / 2.0) + (cur_cy - h_big / 2.0)) / 2.0;
-    const qreal y_bot = ((cur_cy + h_big / 2.0) + (panel_cy + lineGap - h_small / 2.0)) / 2.0;
+    const int base_cur = baselineAt(panel_cy - cur_speed_lift);
+    const qreal cap_big = QFontMetrics(p.font()).tightBoundingRect("8").height();
+    const qreal y_top = (base_cruise + (base_cur - cap_big)) / 2.0;
+    const qreal y_bot = (base_cur + (base_apply - cap_small)) / 2.0;
     const qreal half_w = panelBg.width() * 0.35;
     p.setPen(QPen(QColor(255, 255, 255, 110), 2, Qt::SolidLine, Qt::RoundCap));
     p.drawLine(QPointF(panel_cx - half_w, y_top), QPointF(panel_cx + half_w, y_top));
