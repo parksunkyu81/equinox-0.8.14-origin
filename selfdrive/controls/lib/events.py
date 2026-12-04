@@ -563,13 +563,15 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
     ET.WARNING: below_steer_speed_alert,
   },
 
+  # preLaneChangeLeft / Right: two lines like the other centre-box prompts
+  # (2026-12-04, on request); in one line they shrank to 40 px.
   EventName.preLaneChangeLeft: {
     ET.WARNING: Alert(
       #"Steer Left to Start Lane Change Once Safe",
       #"",
-      "좌측차선으로 차선을 변경합니다",
-      "",
-      AlertStatus.normal, AlertSize.small,
+      "좌측 차선으로",
+      "차선을 변경합니다",
+      AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, .1, alert_rate=0.75),
   },
 
@@ -577,9 +579,9 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
     ET.WARNING: Alert(
       #"Steer Right to Start Lane Change Once Safe",
       #"",
-      "우측차선으로 차선을 변경합니다",
-      "",
-      AlertStatus.normal, AlertSize.small,
+      "우측 차선으로",
+      "차선을 변경합니다",
+      AlertStatus.normal, AlertSize.mid,
       Priority.LOW, VisualAlert.none, AudibleAlert.none, .1, alert_rate=0.75),
   },
 
