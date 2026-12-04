@@ -128,6 +128,7 @@ protected:
   QPixmap ic_nav_fork_r;
   QPixmap ic_nav_uturn;
   QPixmap ic_nav_rotary;
+  QPixmap ic_nav_tollgate;
   void drawTurnInfo(QPainter &p);
 
   void drawMaxSpeed(QPainter &p);
