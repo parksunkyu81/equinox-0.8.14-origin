@@ -2369,12 +2369,15 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // squares (139 x 132); the panel's bottom stays, it grows upward.
     constexpr int CELL_W = 139;
     constexpr int CELL_H = 132;
-    constexpr int HEAD_H = 38;      // title band
+    constexpr int HEAD_H = 44;      // title band (38 before 2026-12-06)
     constexpr int PANEL_R = 12;     // panel corner radius
     constexpr int PANEL_GAP = 19;   // the old block's clearance, for the badge gap below
-    // Title band and title text (case E, 2026-12-05; grey band, white text before).
-    const QColor TITLE_BAND(255, 184, 0, 240);
-    const QColor TITLE_COLOR(20, 20, 20);
+    // Title band and title text: near-white band, black Noto Sans KR Bold up to
+    // 30 px (case E of tile_title_cases2.png, 2026-12-06; the amber band with
+    // stroked Open Sans titles before blurred the Hangul).
+    const QColor TITLE_BAND(240, 240, 240, 245);
+    const QColor TITLE_COLOR(15, 15, 15);
+    const QString TITLE_FONT = "Noto Sans KR";
 
     // Largest size up to ceiling at which text fits max_w, measured once per
     // key: the paint must not re-measure fonts every frame (see 2026-11-25).
@@ -2420,18 +2423,25 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // Centred in the title band by the ink of a fixed sample (one per size),
     // through the cached text path rather than a fresh layout every paint.
     auto cellTitle = [&](const QRect &c, const QString &label) {
-      const int pt = fitPt(label, 24, CELL_W - 12);
-      configFont(p, "Open Sans", pt, "Bold");
+      static auto *title_fit = new QHash<QString, int>;
+      if (!title_fit->contains(label)) {
+        int fit = 30;
+        for (; fit > 12; fit--) {
+          configFont(p, TITLE_FONT, fit, "Bold");
+          if (QFontMetrics(p.font()).horizontalAdvance(label) <= CELL_W - 12) break;
+        }
+        title_fit->insert(label, fit);
+      }
+      const int pt = title_fit->value(label);
+      configFont(p, TITLE_FONT, pt, "Bold");
       static auto *title_ink = new QHash<int, QRect>;
       if (!title_ink->contains(pt)) {
         title_ink->insert(pt, QFontMetrics(p.font()).tightBoundingRect("페AM"));
       }
       const QRect ink = title_ink->value(pt);
-      // Dark titles on the amber band, made heavier by a stroke of their own
-      // colour (2026-12-05, on request: white titles on the grey band did not
-      // stand out; case E of tile_title_cases.png). The Hangul comes from the
-      // CJK fallback, whose Bold is still thin at 24 px, so the stroke is what
-      // makes it bold. One path per title and size, built once.
+      // Filled from Noto Sans KR Bold itself, with no stroke: the Hangul used
+      // to come from the CJK fallback and a stroke thickened it into blots.
+      // One path per title and size, built once.
       struct TitlePath { QPainterPath path; int advance; };
       static auto *title_paths = new QHash<QString, TitlePath>;
       const QString key = label + QChar(0x1f) + QString::number(pt);
@@ -2444,7 +2454,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       p.save();
       p.setRenderHint(QPainter::Antialiasing);
       p.translate(c.center().x() - it->advance / 2.0, c.top() + HEAD_H / 2 - (ink.top() + ink.height() / 2));
-      p.setPen(QPen(TITLE_COLOR, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.setPen(Qt::NoPen);
       p.setBrush(TITLE_COLOR);
       p.drawPath(it->path);
       p.restore();
