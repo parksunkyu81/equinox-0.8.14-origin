@@ -36,6 +36,12 @@ DCAM_FREQ = 10. if not TICI else 20.
 #   cal_curve_speed falls back to when the model profile is invalid, so both
 #   are needed to say which one was driving and why.
 #
+#   ATC turns -- roadLimitSpeed (2026-12-05, on request): the navigation
+#   instruction (atcType, xTurnInfo) and the distance to its point
+#   (xDistToTurn), which decide whether the driver's blinker becomes a turn
+#   desire or a lane change (desire_helper.py). Without it the rlog showed the
+#   blinker and the desire but not why. ~20 Hz, a small struct.
+#
 # errorLogMessage stays because it costs nothing until something breaks.
 #
 # Everything else is off. That includes `can` and `sendcan`, which were the two
@@ -90,7 +96,7 @@ services = {
   "navInstruction": (False, 0., 10),
   "navRoute": (False, 0.),
   "navThumbnail": (False, 0.),
-  "roadLimitSpeed": (False, 0.),
+  "roadLimitSpeed": (True, 20.),
   "liveTorqueParameters": (False, 4., 1),
   # shane
   "dynamicFollowData": (False, 20.),

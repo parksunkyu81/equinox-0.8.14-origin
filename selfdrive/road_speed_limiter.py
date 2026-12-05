@@ -268,7 +268,7 @@ def announce_unicast_targets(peers, iface_addr, arp_path='/proc/net/arp', iface=
 class NdaLinkLog:
   """/data/log/nda_link.jsonl: when the process started, which broadcast address
   it announced on, when the phone's first packet came and from where, and when
-  the link went silent. roadLimitSpeed is not in the rlog, so without this a slow
+  the link went silent. roadLimitSpeed was not in the rlog before 2026-12-05, so without this a slow
   NDA connection leaves no trace. A few lines per drive."""
 
   def __init__(self, path=None):
@@ -753,7 +753,7 @@ class NaviInfo:
 class AtcRunner:
   """Feeds AutoTurnControl from TmapNda packets and carState, and logs it.
 
-  roadLimitSpeed is not in the rlog, so without a log nothing would show what
+  roadLimitSpeed was not in the rlog before 2026-12-05, so without a log nothing would show what
   the navigation asked for at a turn. One JSON line on every change of
   atcType / xTurnInfo, and one a second while a turn is pending. Background
   thread append, a few lines a minute: nothing measurable.
@@ -896,7 +896,7 @@ SECTION_SDI_TYPES = (2, 3, 4)  # 구간단속 시작 / 끝 / 구간단속중
 class SectionLog:
   """/data/log/section.jsonl: section enforcement (구간단속) as TmapNda reports it.
 
-  roadLimitSpeed is not in the rlog, and controlsState only shows the cap the
+  roadLimitSpeed was not in the rlog before 2026-12-05, and controlsState only shows the cap the
   EON applied, so when the car stays slow after a section nothing showed
   whether the phone was still sending it. While a section is reported (block
   distance > 0 or a section SDI in the first slot) and for SECTION_LOG_TAIL_S
@@ -1106,7 +1106,7 @@ BUMP_LOG_MAX_BYTES = 2 * 1024 * 1024
 class BumpLog:
   """Always-on speed-bump trace for drive analysis.
 
-  roadLimitSpeed is not in the rlog, so the distances TmapNda reports -- the
+  roadLimitSpeed was not in the rlog before 2026-12-05, so the distances TmapNda reports -- the
   one thing needed to judge bump timing -- were lost (the 2026-11-16 analysis
   had to infer them). While a bump is reported or tracked this appends one line
   every 0.5 s, plus one at every tracking start/stop: what arrived (first SDI
