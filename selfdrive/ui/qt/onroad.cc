@@ -3578,31 +3578,13 @@ static void drawShadowText(QPainter &p, qreal x, qreal y, const QString &text,
 //
 // 2026-12-03 (on request): 210 px tall instead of 300, every font the same.
 // The turn icon and its distance fill a left column; beside them three rows:
-//   1  the guidance text
-//   2  arrival time ("12.5분" dropped: it did not fit beside the km at 56 px),
-//      and since 2026-12-04 the km left beside it in a smaller font that
-//      shrinks to fit (time 52 px, km 46-40 px), so neither is cut ("13:02 도착 (132 km)")
-//   3  the camera description (green tag), else the road name
-// A camera description too long for one row (19 of the 69, e.g. 어린이 보호구역
-// (스쿨존 시작 구간)) wraps onto rows 2-3 and hides row 2 while it is shown.
+//   1  the guidance text as a 방면, then the turn in words ("초량2동 방면 좌회전")
+//   2  "도착: 75분(13:19)" and the distance at the right (since 2026-12-05)
+//   3  the camera description (green tag), else the road name; a long
+//      description shrinks to fit, then is elided
 // Rows are placed on the glyphs' ink, not the font's line height: three
 // line heights (68 + 73 + 68) are more than the box.
 
-// Splits text into at most two lines no wider than avail, breaking at a space
-// or before '(' where one is in reach, else between any two characters
-// (Hangul breaks anywhere). The second line is elided if it still does not fit.
-static QStringList wrapTwoLines(const QFontMetricsF &fm, const QString &text, qreal avail) {
-  if (fm.horizontalAdvance(text) <= avail) return {text};
-  int fit = 1;
-  while (fit < text.size() && fm.horizontalAdvance(text.left(fit + 1)) <= avail) fit++;
-  int cut = fit;
-  for (int i = fit; i > fit / 2; i--) {
-    if (i < text.size() && (text[i] == ' ' || text[i] == '(')) { cut = i; break; }
-  }
-  const QString first = text.left(cut).trimmed();
-  const QString rest = text.mid(cut).trimmed();
-  return {first, fm.elidedText(rest, Qt::ElideRight, avail)};
-}
 
 void NvgWindow::drawTurnInfo(QPainter &p) {
   const SubMaster &sm = *(uiState()->sm);
@@ -3701,17 +3683,6 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   auto TF = [&](int px) { return (int)std::lround(px * RIGHT_COLUMN_K * TEXT_K); };   // 52 -> 51
   constexpr qreal PAIR_GAP = 16;   // least space between a row's left and right text
 
-  // Largest size from `from` down to `floor` (2 px steps) at which text fits
-  // `w`; the font is left set to it.
-  auto fitRow = [&](const QString &text, int from, int floor, qreal w) {
-    int px = from;
-    for (; px > floor; px -= 2) {
-      configFont(p, "Open Sans", px, "Bold");
-      if (QFontMetricsF(p.font()).horizontalAdvance(text) <= w) break;
-    }
-    configFont(p, "Open Sans", px, "Bold");
-    return px;
-  };
   // A row with `left` from tx and `right` ending at tr, both at the largest
   // size from `from` down to `floor` that keeps them PAIR_GAP apart; left is
   // elided if even the floor does not fit.
@@ -3731,61 +3702,89 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   };
 
   const QDateTime eta = QDateTime::currentDateTimeUtc().toOffsetFromUtc(9 * 3600).addSecs(go_time);
-  const QString arrive = eta.toString("HH:mm") + " 도착";
-  const QString km = go_dist < 10000 ? QString("%1 km").arg(go_dist / 1000.0, 0, 'f', 1)
-                                     : QString("%1 km").arg(go_dist / 1000);
-  const int go_min = (go_time + 59) / 60;
-  const QString dur = go_min >= 60 ? QString("%1시간 %2분").arg(go_min / 60).arg(go_min % 60)
-                                   : QString("%1분").arg(go_min);
-  const QString tbt = QString::fromUtf8(nda.getTbtMainText().cStr());
+  // No space before km: row 2 holds the time, the arrival and this in one line.
+  const QString km = go_dist < 10000 ? QString("%1km").arg(go_dist / 1000.0, 0, 'f', 1)
+                                     : QString("%1km").arg(go_dist / 1000);
+  // Minutes only, 75분 rather than 1시간 15분 (2026-12-05, on request).
+  const QString dur = QString("%1분").arg((go_time + 59) / 60);
+  // Row 1 reads "초량2동 방면 좌회전" (2026-12-05, on request): the guidance
+  // text as a 방면, then the turn in words. Not for the destination itself.
+  QString tbt = QString::fromUtf8(nda.getTbtMainText().cStr()).trimmed();
+  const QString BANGMYEON = QString::fromUtf8("방면");
+  if (!tbt.isEmpty() && turn_info != 8 && !tbt.endsWith(BANGMYEON)) tbt += " " + BANGMYEON;
+  QString turn_word;
+  switch (turn_info) {
+    case 1: turn_word = "좌회전"; break;
+    case 2: turn_word = "우회전"; break;
+    case 3: turn_word = "왼쪽 분기"; break;
+    case 4: turn_word = "오른쪽 분기"; break;
+    case 5: turn_word = "회전교차로"; break;
+    case 6: turn_word = "톨게이트"; break;
+    case 7: turn_word = "유턴"; break;
+    case 8: turn_word = "목적지"; break;
+    default: break;
+  }
+  // Row 1: the 방면 (elided if need be), the turn word right after it, and
+  // `right` (the time left, when a two-line tag takes its row) at the right
+  // end; all at one size, from TF(52) down to TF(40) until they fit.
+  auto row1 = [&](const QString &right) {
+    const qreal GAP = 14;
+    int px = TF(52);
+    for (; px > TF(40); px -= 2) {
+      configFont(p, "Open Sans", px, "Bold");
+      const QFontMetricsF fm(p.font());
+      qreal need = fm.horizontalAdvance(tbt);
+      if (!turn_word.isEmpty()) need += (tbt.isEmpty() ? 0 : GAP) + fm.horizontalAdvance(turn_word);
+      if (!right.isEmpty()) need += PAIR_GAP + fm.horizontalAdvance(right);
+      if (need <= avail) break;
+    }
+    configFont(p, "Open Sans", px, "Bold");
+    const QFontMetricsF fm(p.font());
+    qreal end = tr;
+    if (!right.isEmpty()) {
+      const qreal rw = fm.horizontalAdvance(right);
+      drawShadowText(p, tr - rw, row1_base, right, white, false);
+      end = tr - rw - PAIR_GAP;
+    }
+    const qreal turn_w = turn_word.isEmpty() ? 0 : fm.horizontalAdvance(turn_word) + (tbt.isEmpty() ? 0 : GAP);
+    const QString shown = fm.elidedText(tbt, Qt::ElideRight, std::max<qreal>(0, end - tx - turn_w));
+    if (!shown.isEmpty()) drawShadowText(p, tx, row1_base, shown, white, false);
+    if (!turn_word.isEmpty()) {
+      const qreal x = tx + (shown.isEmpty() ? 0 : fm.horizontalAdvance(shown) + GAP);
+      drawShadowText(p, x, row1_base, turn_word, white, false);
+    }
+  };
   const QString sdi = QString::fromUtf8(nda.getSdiDescr().cStr());
   const QString road = QString::fromUtf8(nda.getPosRoadName().cStr());
 
-  // Without a camera tag: row 1 the guidance text, row 2 the arrival time and
-  // the distance, row 3 the road and the time left.
-  // With one (2026-12-05, on request): it takes row 3's whole width -- beside
-  // the time it had ~120 px and even 과속방지턱 broke up -- and the time moves
-  // up to row 2 in the distance's place. A tag that still needs two lines takes
-  // rows 2-3, and the time goes to row 1's right.
+  // Rows (2026-12-05, on request, after the device's 도착: 5.0분(10:16) /
+  // 1.0km pair): row 1 the 방면 and the turn word; row 2 one line, the time
+  // left with the arrival time, the distance at the right; row 3 the road
+  // name, or the camera tag in its place. The tag is one line, smaller down to
+  // TF(34) and elided past that, so row 2 always stays.
+  row1(QString());
+  // Down to TF(34): "도착: 75분(13:19)" and "132km" need ~390 px at that size.
+  pairRow(row2_base, QString("도착: %1(%2)").arg(dur, eta.toString("HH:mm")), km, TF(52), TF(34));
   if (sdi.isEmpty()) {
-    fitRow(tbt, TF(52), TF(42), avail);
-    drawShadowText(p, tx, row1_base, QFontMetricsF(p.font()).elidedText(tbt, Qt::ElideRight, avail), white, false);
-    pairRow(row2_base, arrive, km, TF(52), TF(40));
-    pairRow(row3_base, road, dur, TF(50), TF(40));
+    pairRow(row3_base, road, QString(), TF(50), TF(40));
   } else {
     // The tag pads K(10) a side; its left pad sits left of tx, so its ink may
     // run to K(10) short of tr.
     const qreal tag_avail = avail - K(10);
-    // One line from TF(50) down to TF(40); two lines at TF(50) only past that.
     int px = TF(50);
-    for (; px > TF(40); px -= 2) {
+    for (; px > TF(34); px -= 2) {
       configFont(p, "Open Sans", px, "Bold");
       if (QFontMetricsF(p.font()).horizontalAdvance(sdi) <= tag_avail) break;
     }
     configFont(p, "Open Sans", px, "Bold");
-    QStringList lines{sdi};
-    if (QFontMetricsF(p.font()).horizontalAdvance(sdi) > tag_avail) {
-      configFont(p, "Open Sans", TF(50), "Bold");
-      lines = wrapTwoLines(QFontMetricsF(p.font()), sdi, tag_avail);
-    }
-    const QFont tag_font = p.font();
-    const QFontMetricsF fm(tag_font);
-    const qreal LINE = K(60) * TEXT_K, INK_UP = K(48) * TEXT_K, INK_DOWN = K(12) * TEXT_K;
-    const qreal first_base = row3_base - LINE * (lines.size() - 1);
-    qreal tw = 0;
-    for (const auto &l : lines) tw = std::max(tw, fm.horizontalAdvance(l));
+    const QFontMetricsF fm(p.font());
+    const QString shown = fm.elidedText(sdi, Qt::ElideRight, tag_avail);
+    const qreal tw = fm.horizontalAdvance(shown);
+    const qreal INK_UP = K(48) * TEXT_K, INK_DOWN = K(12) * TEXT_K;
     p.setPen(Qt::NoPen);
     p.setBrush(QColor(0, 228, 48));
-    p.drawRoundedRect(QRectF(tx - K(10), first_base - INK_UP, tw + K(20), row3_base + INK_DOWN - (first_base - INK_UP)), K(10), K(10));
-    for (int i = 0; i < lines.size(); i++) drawShadowText(p, tx, first_base + LINE * i, lines[i], white, false);
-
-    if (lines.size() > 1) {
-      pairRow(row1_base, tbt, dur, TF(52), TF(40));
-    } else {
-      fitRow(tbt, TF(52), TF(42), avail);
-      drawShadowText(p, tx, row1_base, QFontMetricsF(p.font()).elidedText(tbt, Qt::ElideRight, avail), white, false);
-      pairRow(row2_base, arrive, dur, TF(52), TF(40));
-    }
+    p.drawRoundedRect(QRectF(tx - K(10), row3_base - INK_UP, tw + K(20), INK_UP + INK_DOWN), K(10), K(10));
+    drawShadowText(p, tx, row3_base, shown, white, false);
   }
 
   p.restore();
