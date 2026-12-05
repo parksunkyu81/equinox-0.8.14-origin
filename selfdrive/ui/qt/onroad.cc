@@ -3416,12 +3416,22 @@ void NvgWindow::drawTurnSignals(QPainter &p) {
   // status label is left, centred on the screen above the lane alert box
   // (OnroadAlerts), at the height the left label had (y 366..426 on the
   // 1880 x 1040 HUD), clear of the tile group (x <= 632) on the left.
+  // 2026-12-05, on request: twice the size (40 -> 80 px) in a dark box edged
+  // in the stage colour, the text in that colour too, centred where the old
+  // label was -- the bare 40 px text was hard to catch at a glance.
   if (!label.isEmpty()) {
-    configFont(p, "Open Sans", 40, "Bold");
+    configFont(p, "Open Sans", 80, "Bold");
+    const QFontMetricsF fm(p.font());
+    const qreal ink = fm.tightBoundingRect("차선변경").height();
+    const qreal tw = fm.horizontalAdvance(label);
+    const qreal mid_y = cy - TURN_ARROW_H - 30 - 30;   // the old label's centre
+    constexpr qreal PAD_X = 40, PAD_Y = 22;
+    const QRectF box(width() / 2. - tw / 2 - PAD_X, mid_y - ink / 2 - PAD_Y, tw + 2 * PAD_X, ink + 2 * PAD_Y);
+    p.setPen(QPen(color, 5));
+    p.setBrush(QColor(0, 0, 0, 190));
+    p.drawRoundedRect(box, 18, 18);
     p.setPen(color);
-    const int label_w = 400;
-    const int label_y = cy - TURN_ARROW_H - 30 - 60;
-    p.drawText(QRect(width() / 2 - label_w / 2, label_y, label_w, 60), Qt::AlignCenter, label);
+    p.drawText(QPointF(width() / 2. - tw / 2, mid_y + ink / 2 - 2), label);
   }
 
   p.restore();
