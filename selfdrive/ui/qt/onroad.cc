@@ -3780,7 +3780,6 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   // name, or the camera tag in its place. A tag that does not fit one line
   // down to TF(40) wraps onto rows 2-3 at TF(50), and row 2 is hidden while
   // it shows (on request).
-  row1(QString());
   bool tag_two_lines = false;
   if (sdi.isEmpty()) {
     pairRow(row3_base, road, QString(), TF(50), TF(40));
@@ -3811,9 +3810,26 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     p.drawRoundedRect(QRectF(tx - K(10), first_base - INK_UP, tw + K(20), row3_base + INK_DOWN - (first_base - INK_UP)), K(10), K(10));
     for (int i = 0; i < lines.size(); i++) drawShadowText(p, tx, first_base + LINE * i, lines[i], white, false);
   }
-  if (!tag_two_lines) {
-    // Down to TF(34): "도착: 75분(13:19)" and "132km" need ~390 px at that size.
-    pairRow(row2_base, QString("도착: %1(%2)").arg(dur, eta.toString("HH:mm")), km, TF(52), TF(34));
+  // A 방면 too long to share row 1 with the turn word even at TF(40) (서울외곽
+  // 순환고속도로 방면 오른쪽 분기) gets row 1 to itself and the turn word takes
+  // row 2, the 도착 row hidden meanwhile (2026-12-05, on request). Not while a
+  // two-line tag holds row 2: row 1 then elides the 방면 as before.
+  bool split_turn = false;
+  if (!tag_two_lines && !tbt.isEmpty() && !turn_word.isEmpty()) {
+    configFont(p, "Open Sans", TF(40), "Bold");
+    const QFontMetricsF fm(p.font());
+    split_turn = fm.horizontalAdvance(tbt) + 14 + fm.horizontalAdvance(turn_word) > avail;
+  }
+  if (split_turn) {
+    // Down to TF(34) so the 방면 itself shows more often before eliding.
+    pairRow(row1_base, tbt, QString(), TF(52), TF(34));
+    pairRow(row2_base, turn_word, QString(), TF(52), TF(40));
+  } else {
+    row1(QString());
+    if (!tag_two_lines) {
+      // Down to TF(34): "도착: 75분(13:19)" and "132km" need ~390 px at that size.
+      pairRow(row2_base, QString("도착: %1(%2)").arg(dur, eta.toString("HH:mm")), km, TF(52), TF(34));
+    }
   }
 
   p.restore();
