@@ -1079,7 +1079,10 @@ class DesireHelper:
       # lane (2026-12-05, on request): at 492 and 1572 s of 12-05--06-12-44
       # the model saw a lane further left (a second turn lane, or the oncoming
       # side) and the desire came only 0.1-1.3 s before the car was turning.
-      left_any_lane = self.atc_type == "turn left" and driver_st == BLINKER_LEFT
+      # The lane stage ("atc left") counts too (2026-12-06): ATC names it
+      # "turn left" only from ~43 m, so with "turn left" alone the 60 m never
+      # applied (2026-12-05--11-55-11: all four left turns started at 43 m).
+      left_any_lane = self.atc_type in ("turn left", "atc left") and driver_st == BLINKER_LEFT
       if in_last_lane or left_any_lane:
         start_m = max(start_m, ATC_TURN_LAST_LANE_M)
       if (self.atc_type in ATC_TURN_TYPES and self.maneuver_type == "turn" and
@@ -1089,7 +1092,7 @@ class DesireHelper:
       # Close to an ATC turn point with the driver's blinker on that side, a
       # waiting (or not yet armed) lane change becomes the turn (turn_start_m).
       # Nothing has moved yet in preLaneChange, so nothing is cut short.
-      atc_turn_side = (BLINKER_LEFT if self.atc_type == "turn left" else
+      atc_turn_side = (BLINKER_LEFT if self.atc_type == "turn left" or left_any_lane else
                        BLINKER_RIGHT if self.atc_type == "turn right" else
                        instr_side if in_last_lane else BLINKER_NONE)
       if (atc_turn_side != BLINKER_NONE and driver_st == atc_turn_side and
