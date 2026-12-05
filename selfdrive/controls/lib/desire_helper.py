@@ -196,7 +196,9 @@ ATC_TURN_RIGHT_EXTRA_M = 7.
 # wheel first; in another (887 s) the blinker went on at "atc left" 59 m and
 # stayed a waiting lane change through the turn. The last-lane condition keeps
 # the 2026-11-27--01-27-06 case out: two left turns started at 42.7 m from an
-# inner lane and the car steered before it reached the turn lane.
+# inner lane and the car steered before it reached the turn lane. For a left
+# turn ("turn left") that case is let back in, on request, the same day: see
+# left_any_lane in _update_atc.
 ATC_TURN_LAST_LANE_M = 60.
 
 
@@ -1073,7 +1075,12 @@ class DesireHelper:
                     BLINKER_RIGHT if self.atc_type in ("turn right", "atc right") else BLINKER_NONE)
       in_last_lane = (instr_side != BLINKER_NONE and driver_st == instr_side and
                       side is not None and self._is_last_lane(side))
-      if in_last_lane:
+      # A left turn ("turn left", not the lane stage) takes the 60 m from any
+      # lane (2026-12-05, on request): at 492 and 1572 s of 12-05--06-12-44
+      # the model saw a lane further left (a second turn lane, or the oncoming
+      # side) and the desire came only 0.1-1.3 s before the car was turning.
+      left_any_lane = self.atc_type == "turn left" and driver_st == BLINKER_LEFT
+      if in_last_lane or left_any_lane:
         start_m = max(start_m, ATC_TURN_LAST_LANE_M)
       if (self.atc_type in ATC_TURN_TYPES and self.maneuver_type == "turn" and
           self.turn_latched == TURN_NONE and self.atc_dist > start_m):
