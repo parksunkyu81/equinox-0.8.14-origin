@@ -17,7 +17,7 @@ from selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
 from selfdrive.controls.lib.lane_planner import CAMERA_OFFSET
 from selfdrive.controls.lib.atc_desire import ATC_LEFT_TYPES, ATC_RIGHT_TYPES, AtcLaneGuide, \
   BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT, TURN_STATE, SLOWDOWN_STATE, PROMPT_STATE, PROMPT_TURN, \
-  prompt_line2
+  prompt_line2, prompt_action, PROMPT_END, PROMPT_HIDE
 from selfdrive.controls.lib.drive_helpers import update_v_cruise, initialize_v_cruise
 from selfdrive.controls.lib.drive_helpers import get_lag_adjusted_curvature
 from selfdrive.controls.lib.straight_wobble_filter import StraightWobbleFilter
@@ -1404,17 +1404,29 @@ class Controls:
                 atc_type, float(rls.xDistToTurn) if rls is not None else 0., CS.vEgo,
                 CS.leftBlinker, CS.rightBlinker, md=self.sm['modelV2'],
                 turn_info=int(rls.xTurnInfo) if rls is not None else 0)
+        lp = self.sm['lateralPlan']
+        lc_state = lp.laneChangeState
+        direction = lp.laneChangeDirection
+        lc_armed = lc_state == LaneChangeState.preLaneChange
+        lc_changing = lc_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing)
+        lc_dir = BLINKER_LEFT if direction == LaneChangeDirection.left else \
+            (BLINKER_RIGHT if direction == LaneChangeDirection.right else BLINKER_NONE)
+        lc_blocked = lc_armed and ((CS.leftBlindspot and lc_dir == BLINKER_LEFT) or
+                                   (CS.rightBlindspot and lc_dir == BLINKER_RIGHT))
+        # The prompt gives way to a car beside and to the driver's own lane
+        # change (atc_desire.prompt_action).
+        action = prompt_action(self.atc_lane_prompt, PROMPT_STATE.get("kind"), lc_dir,
+                               lc_armed, lc_changing, lc_blocked)
+        if action == PROMPT_END:
+            self.atc_lane_guide.end_prompt()
+            self.atc_lane_prompt = BLINKER_NONE
         if self.atc_lane_prompt != BLINKER_NONE and PROMPT_STATE.get("kind") != PROMPT_TURN:
             # The lane prompt's second line, from the planner's lane change on
             # the prompt's side (the blinker label's inputs, atc_desire.prompt_line2).
-            lp = self.sm['lateralPlan']
             left = self.atc_lane_prompt == BLINKER_LEFT
-            same_side = lp.laneChangeDirection == (LaneChangeDirection.left if left else LaneChangeDirection.right)
-            lc = lp.laneChangeState
             line2 = prompt_line2(
                 live_auto=self.atc_lane_guide.live_auto,
-                changing=same_side and lc in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing),
-                armed=same_side and lc == LaneChangeState.preLaneChange,
+                armed=lc_armed and lc_dir == self.atc_lane_prompt,
                 hold_reason=int(lp.laneChangeHoldReason),
                 blindspot=bool(CS.leftBlindspot if left else CS.rightBlindspot),
                 pending=bool(lp.autoLaneChangePending))
@@ -1422,10 +1434,11 @@ class Controls:
                 PROMPT_STATE["line2"] = line2
             elif line2 != PROMPT_STATE["line2"]:
                 PROMPT_STATE.update(line2=line2, line2_changed=True)
-        if self.atc_lane_prompt == BLINKER_LEFT:
-            self.events.add(EventName.atcBlinkerLeft)
-        elif self.atc_lane_prompt == BLINKER_RIGHT:
-            self.events.add(EventName.atcBlinkerRight)
+        if action != PROMPT_HIDE:
+            if self.atc_lane_prompt == BLINKER_LEFT:
+                self.events.add(EventName.atcBlinkerLeft)
+            elif self.atc_lane_prompt == BLINKER_RIGHT:
+                self.events.add(EventName.atcBlinkerRight)
         if self.atc_turn_slowdown_kph > 0 and self.enabled:
             SLOWDOWN_STATE["kph"] = self.atc_turn_slowdown_kph
             self.events.add(EventName.atcTurnSlowdown)
@@ -1449,16 +1462,20 @@ class Controls:
 
         # Handle lane change. Under an ATC instruction the planner holds in
         # preLaneChange for the whole approach; the guide speaks for it, so the
-        # pre-lane-change line ("○측차선으로 차선을 변경합니다") stays off there.
+        # pre-lane-change line ("○측차선으로 차선을 변경합니다") stays off there --
+        # on the instruction's side only (2026-12-05, on request): a blinker the
+        # other way is the driver's own change and gets its line.
         # "... prepare" is the instruction still too far away: DesireHelper ignores it too.
-        atc_active = atc_type.startswith(ATC_LEFT_TYPES + ATC_RIGHT_TYPES) and not atc_type.endswith("prepare")
-        lc_state = self.sm['lateralPlan'].laneChangeState
-        direction = self.sm['lateralPlan'].laneChangeDirection
-        if lc_state == LaneChangeState.preLaneChange:
-            if (CS.leftBlindspot and direction == LaneChangeDirection.left) or \
-                    (CS.rightBlindspot and direction == LaneChangeDirection.right):
+        atc_dir = BLINKER_NONE
+        if not atc_type.endswith("prepare"):
+            if atc_type.startswith(ATC_LEFT_TYPES):
+                atc_dir = BLINKER_LEFT
+            elif atc_type.startswith(ATC_RIGHT_TYPES):
+                atc_dir = BLINKER_RIGHT
+        if lc_armed:
+            if lc_blocked:
                 self.events.add(EventName.laneChangeBlocked)
-            elif atc_active:
+            elif atc_dir != BLINKER_NONE and lc_dir == atc_dir:
                 pass
             elif self.sm['lateralPlan'].autoLaneChangeEnabled and self.sm['lateralPlan'].autoLaneChangeTimer > 0:
                 pass  # 2026-11-22, on request: no autoLaneChange countdown alert

@@ -287,21 +287,19 @@ LINE2_MANUAL = "내비 안내 · 직접 옮겨 주세요"      # blinker off, it
 LINE2_PENDING = "곧 차가 옮깁니다"                # label 자동 대기
 LINE2_SIDE_CAR = "옆 차가 있어요 · 기다려 주세요"   # label 옆 차 대기
 LINE2_NO_ROOM = "옮길 공간이 없어요"               # label 공간 없음
-LINE2_CHANGING = "차선을 옮기는 중입니다"           # label 차선변경 중
 
 
-def prompt_line2(live_auto: bool, changing: bool, armed: bool, hold_reason: int,
+def prompt_line2(live_auto: bool, armed: bool, hold_reason: int,
                  blindspot: bool, pending: bool) -> str:
   """The lane prompt's second line for this frame.
 
-  changing / armed / hold_reason / blindspot / pending are the planner's lane
-  change on the prompt's side (blindspot: that side's), the same inputs and the
-  same order as the blinker label in onroad.cc laneChangeStage. live_auto: with
-  no change armed, whether a tap would move the car now (AtcLaneGuide.live_auto).
+  armed / hold_reason / blindspot / pending are the planner's lane change on
+  the prompt's side (blindspot: that side's), the same inputs and the same
+  order as the blinker label in onroad.cc laneChangeStage (a change under way
+  ends the prompt: prompt_action). live_auto: with no change armed, whether a
+  tap would move the car now (AtcLaneGuide.live_auto).
   hold_reason: desire_helper HOLD_SIDE_CAR = 1, HOLD_NO_ROOM = 2.
   """
-  if changing:
-    return LINE2_CHANGING
   if armed:
     if hold_reason == 1 or blindspot:
       return LINE2_SIDE_CAR
@@ -309,6 +307,39 @@ def prompt_line2(live_auto: bool, changing: bool, armed: bool, hold_reason: int,
       return LINE2_NO_ROOM
     return LINE2_PENDING if pending else LINE2_MANUAL
   return LINE2_AUTO if live_auto else LINE2_MANUAL
+
+
+# What the centre box does with an ATC lane prompt that is up (2026-12-05, on
+# request). One box shows one alert, and the prompt (MID) used to cover the
+# lane change lines for its 4 s. Order: a car beside > what the car is doing >
+# the navigation prompt > the waiting line.
+PROMPT_SHOW, PROMPT_HIDE, PROMPT_END = "show", "hide", "end"
+
+
+def prompt_action(prompt: int, kind: str, lc_dir: int, armed: bool, changing: bool,
+                  blocked: bool) -> str:
+  """prompt: the prompt's side (BLINKER_LEFT / RIGHT); lc_dir: the planner's
+  lane change side (BLINKER_NONE when there is none); blocked: controlsd raises
+  laneChangeBlocked (a car in the blind zone on the change side).
+
+    - a change under way on the prompt's side: the prompt did its job, END it
+      ("차선을 변경합니다" takes the box);
+    - the driver's change the other way (waiting or under way): HIDE it while
+      that lasts, so "○측 차선으로 차선을 변경합니다" shows;
+    - a car in the blind zone: HIDE it, the red "차선에 차량이..." shows.
+  The turn prompt ("○회전 준비", spoken) is never touched: it comes inside
+  100 m of the point, where no lane change starts, and hiding it on the frame
+  it comes up would lose the voice.
+  """
+  if kind == PROMPT_TURN or prompt == BLINKER_NONE:
+    return PROMPT_SHOW
+  if changing and lc_dir == prompt:
+    return PROMPT_END
+  if (armed or changing) and lc_dir not in (BLINKER_NONE, prompt):
+    return PROMPT_HIDE
+  if blocked:
+    return PROMPT_HIDE
+  return PROMPT_SHOW
 # "좌/우회전 중" while the turn desire is out (controlsd fills it each cycle,
 # events.py turn_in_progress_alert reads it). sub: "" / "sat" (the steering is
 # at its 300 limit) / "slow" (under 10 km/h, where LKAS is off).
@@ -407,6 +438,11 @@ class AtcLaneGuide:
   def _tap_moves(self, want, v_ego, room_ok):
     side = self.left if want == BLINKER_LEFT else self.right
     return bool(room_ok and side.room and v_ego >= PROMPT_AUTO_SPEED_MIN)
+
+  def end_prompt(self):
+    """Take the prompt down early (prompt_action END); it stays done for this
+    instruction."""
+    self.prompt = BLINKER_NONE
 
   def trigger_m(self, v_ego):
     return min(self.PROMPT_MAX_M, max(self.PROMPT_MIN_M, v_ego * self.PROMPT_AHEAD_S))

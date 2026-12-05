@@ -473,7 +473,10 @@ void OnroadAlerts::paintEvent(QPaintEvent *event) {
                            alert.type.startsWith("preLaneChangeRight/") ||
                            alert.type.startsWith("turningIndicatorOn/") ||
                            alert.type.startsWith("atcTurnSlowdown/");
-  if (atc_left || atc_right || lane_change) {
+  // A car in the blind zone on the change side: red, above the ATC prompt
+  // (2026-12-05, on request). It was the bottom band.
+  const bool blocked = alert.type.startsWith("laneChangeBlocked/");
+  if (atc_left || atc_right || lane_change || blocked) {
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
     p.setRenderHint(QPainter::TextAntialiasing);
@@ -500,14 +503,15 @@ void OnroadAlerts::paintEvent(QPaintEvent *event) {
     const int h1 = s1 + 26, h2 = two ? s2 + 20 : 0;
     const QRect box(gap_l, cy - (h1 + h2) / 2 - 18, gap_w, h1 + h2 + 36);
 
-    const bool prompt = (atc_left || atc_right) || alert.type.startsWith("atcTurnSlowdown/") ||
-                        alert.status == cereal::ControlsState::AlertStatus::USER_PROMPT;
+    const bool prompt = !blocked && ((atc_left || atc_right) || alert.type.startsWith("atcTurnSlowdown/") ||
+                                     alert.status == cereal::ControlsState::AlertStatus::USER_PROMPT);
     // Solid colour boxes, chosen 2026-12-04 from five styles on day / night
     // drive frames (the black box with only a coloured rim did not stand out):
     // navigation prompts amber with black text, turn / lane change green with
     // white text and a drop shadow.
     p.setPen(QPen(QColor(0, 0, 0, 200), 3));
-    p.setBrush(prompt ? QColor(255, 196, 0, 245) : QColor(0, 175, 85, 245));
+    // ...and the blind-zone wait red (the 옆 차 대기 label's red), white text.
+    p.setBrush(blocked ? QColor(210, 30, 30, 245) : prompt ? QColor(255, 196, 0, 245) : QColor(0, 175, 85, 245));
     p.drawRoundedRect(box, 24, 24);
     const QColor c1 = prompt ? QColor(15, 15, 15) : QColor(255, 255, 255);
     const QColor c2 = prompt ? QColor(40, 40, 40) : QColor(255, 255, 255, 230);

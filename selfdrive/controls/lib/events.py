@@ -611,6 +611,10 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
       Priority.LOW, VisualAlert.none, AudibleAlert.prompt, 3.),
   },
 
+  # MID like the ATC prompt (2026-12-05, on request: a car beside comes before
+  # the navigation), and drawn red in the centre box (onroad.cc OnroadAlerts).
+  # controlsd also holds the ATC lane prompt back while this is up
+  # (atc_desire.prompt_action), so the two never take turns in the box.
   EventName.laneChangeBlocked: {
     ET.WARNING: Alert(
       #"Car Detected in Blindspot",
@@ -618,7 +622,7 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
       "차선에 차량이 감지되니 대기하세요",
       "",
       AlertStatus.userPrompt, AlertSize.small,
-      Priority.LOW, VisualAlert.none, AudibleAlert.prompt, .1),
+      Priority.MID, VisualAlert.none, AudibleAlert.prompt, .1),
   },
 
   EventName.laneChange: {
