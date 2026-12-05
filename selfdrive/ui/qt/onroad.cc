@@ -1168,7 +1168,6 @@ void NvgWindow::drawHud(QPainter &p) {
   drawSpeedLimit(p);
   paint_profile::mark(paint_profile::SPEED_LIMIT);
   drawTurnSignals(p);
-  drawBlindSpot(p);
   paint_profile::mark(paint_profile::TURN_SIGNALS);
   drawTurnInfo(p);
   paint_profile::mark(paint_profile::TURN_INFO);
@@ -1280,6 +1279,10 @@ void NvgWindow::drawHud(QPainter &p) {
   drawThermal(p);   // after drawBottomIcons: placed off its 페달 신호 tile
   paint_profile::mark(paint_profile::THERMAL);
   drawRouteMap(p);
+  // Last, over everything (2026-12-05, on request): drawn before the turn
+  // box and the route map, the right side's glow and car marker sat under
+  // them and barely showed.
+  drawBlindSpot(p);
 }
 
 // Shared green -> amber -> red scale for the on-screen gauges. t = 0 is
@@ -3492,6 +3495,7 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
     if (car_state.getVEgo() < 10 / 3.6f) turn_slow = true;
     else if (car_state.getVEgo() > 12 / 3.6f) turn_slow = false;
     if (turn_slow) {
+      stage = 3;   // red, as described above; it read sky blue until 2026-12-05
       text = "직접 회전";
     } else {
       stage = turning ? 2 : 1;
