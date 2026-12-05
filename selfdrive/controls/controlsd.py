@@ -16,7 +16,8 @@ from selfdrive.boardd.boardd import can_list_to_can_capnp
 from selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
 from selfdrive.controls.lib.lane_planner import CAMERA_OFFSET
 from selfdrive.controls.lib.atc_desire import ATC_LEFT_TYPES, ATC_RIGHT_TYPES, AtcLaneGuide, \
-  BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT, TURN_STATE, SLOWDOWN_STATE
+  BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT, TURN_STATE, SLOWDOWN_STATE, PROMPT_STATE, PROMPT_TURN, \
+  prompt_line2
 from selfdrive.controls.lib.drive_helpers import update_v_cruise, initialize_v_cruise
 from selfdrive.controls.lib.drive_helpers import get_lag_adjusted_curvature
 from selfdrive.controls.lib.straight_wobble_filter import StraightWobbleFilter
@@ -1403,6 +1404,24 @@ class Controls:
                 atc_type, float(rls.xDistToTurn) if rls is not None else 0., CS.vEgo,
                 CS.leftBlinker, CS.rightBlinker, md=self.sm['modelV2'],
                 turn_info=int(rls.xTurnInfo) if rls is not None else 0)
+        if self.atc_lane_prompt != BLINKER_NONE and PROMPT_STATE.get("kind") != PROMPT_TURN:
+            # The lane prompt's second line, from the planner's lane change on
+            # the prompt's side (the blinker label's inputs, atc_desire.prompt_line2).
+            lp = self.sm['lateralPlan']
+            left = self.atc_lane_prompt == BLINKER_LEFT
+            same_side = lp.laneChangeDirection == (LaneChangeDirection.left if left else LaneChangeDirection.right)
+            lc = lp.laneChangeState
+            line2 = prompt_line2(
+                live_auto=self.atc_lane_guide.live_auto,
+                changing=same_side and lc in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing),
+                armed=same_side and lc == LaneChangeState.preLaneChange,
+                hold_reason=int(lp.laneChangeHoldReason),
+                blindspot=bool(CS.leftBlindspot if left else CS.rightBlindspot),
+                pending=bool(lp.autoLaneChangePending))
+            if not PROMPT_STATE.get("line2"):
+                PROMPT_STATE["line2"] = line2
+            elif line2 != PROMPT_STATE["line2"]:
+                PROMPT_STATE.update(line2=line2, line2_changed=True)
         if self.atc_lane_prompt == BLINKER_LEFT:
             self.events.add(EventName.atcBlinkerLeft)
         elif self.atc_lane_prompt == BLINKER_RIGHT:

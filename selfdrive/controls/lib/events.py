@@ -290,7 +290,8 @@ def atc_lane_prompt_alert(left: bool) -> AlertCallbackType:
   #   turn   -- the turn stage: the blinker starts the turn assist
   #   manual -- the driver moves across by hand
   # One chime as it comes up; the kind is held for the whole prompt.
-  from selfdrive.controls.lib.atc_desire import PROMPT_STATE, PROMPT_AUTO, PROMPT_TURN
+  from selfdrive.controls.lib.atc_desire import PROMPT_STATE, PROMPT_AUTO, PROMPT_TURN, \
+    LINE2_AUTO, LINE2_MANUAL
 
   def func(CP: car.CarParams, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
     side = "좌측" if left else "우측"
@@ -302,10 +303,14 @@ def atc_lane_prompt_alert(left: bool) -> AlertCallbackType:
       # (AtcLaneGuide sets voice).
       sound = ((AudibleAlert.atcTurnLeft if left else AudibleAlert.atcTurnRight)
                if PROMPT_STATE.get("voice") else AudibleAlert.none)
-    elif kind == PROMPT_AUTO:
-      text1, text2 = f"{side} 차선으로 이동하세요", "깜빡이를 톡 치면 차가 옮깁니다"
     else:
-      text1, text2 = f"{side} 차선으로 이동하세요", "내비 안내 · 직접 옮겨 주세요"
+      # The second line follows the car (controlsd, atc_desire.prompt_line2).
+      # soundd plays an alert's sound again whenever its text changes, so the
+      # chime is dropped once the line has changed: one chime per prompt.
+      text1 = f"{side} 차선으로 이동하세요"
+      text2 = PROMPT_STATE.get("line2") or (LINE2_AUTO if kind == PROMPT_AUTO else LINE2_MANUAL)
+      if PROMPT_STATE.get("line2_changed"):
+        sound = AudibleAlert.none
     # MID, above laneChange / steerSaturated (LOW), so it holds the screen for
     # its 4 s instead of flickering with them (2026-11-23--06-07-16 704 s,
     # 784 s: it came back after those as if it were a second prompt).

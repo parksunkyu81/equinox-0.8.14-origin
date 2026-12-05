@@ -274,7 +274,41 @@ ATC_LANE_RIGHT_TYPES = ("fork right", "atc right")
 PROMPT_AUTO, PROMPT_TURN, PROMPT_MANUAL = "auto", "turn", "manual"
 # voice: the turn prompt speaks "좌회전 깜빡이 변경 / 우회전 깜빡이 변경" instead of the
 # chime (always for the turn prompt since 2026-12-04, blinker on or not).
-PROMPT_STATE = {"kind": PROMPT_MANUAL, "voice": False}
+PROMPT_STATE = {"kind": PROMPT_MANUAL, "voice": False, "line2": "", "line2_changed": False}
+
+# The lane prompt's second line follows the car while the prompt is up
+# (2026-12-05, on request): it was picked once when the prompt came up and held
+# for the 4 s, so it kept saying "깜빡이를 톡 치면 차가 옮깁니다" after the car
+# slowed under 15 km/h or a car came up beside, while the blinker label
+# (onroad.cc laneChangeStage) already read 직접 변경 / 옆 차 대기. Each line
+# below says what that label says. The first line (the side) never changes.
+LINE2_AUTO = "깜빡이를 톡 치면 차가 옮깁니다"     # blinker off, a tap would move the car
+LINE2_MANUAL = "내비 안내 · 직접 옮겨 주세요"      # blinker off, it would not / label 직접 변경
+LINE2_PENDING = "곧 차가 옮깁니다"                # label 자동 대기
+LINE2_SIDE_CAR = "옆 차가 있어요 · 기다려 주세요"   # label 옆 차 대기
+LINE2_NO_ROOM = "옮길 공간이 없어요"               # label 공간 없음
+LINE2_CHANGING = "차선을 옮기는 중입니다"           # label 차선변경 중
+
+
+def prompt_line2(live_auto: bool, changing: bool, armed: bool, hold_reason: int,
+                 blindspot: bool, pending: bool) -> str:
+  """The lane prompt's second line for this frame.
+
+  changing / armed / hold_reason / blindspot / pending are the planner's lane
+  change on the prompt's side (blindspot: that side's), the same inputs and the
+  same order as the blinker label in onroad.cc laneChangeStage. live_auto: with
+  no change armed, whether a tap would move the car now (AtcLaneGuide.live_auto).
+  hold_reason: desire_helper HOLD_SIDE_CAR = 1, HOLD_NO_ROOM = 2.
+  """
+  if changing:
+    return LINE2_CHANGING
+  if armed:
+    if hold_reason == 1 or blindspot:
+      return LINE2_SIDE_CAR
+    if hold_reason == 2:
+      return LINE2_NO_ROOM
+    return LINE2_PENDING if pending else LINE2_MANUAL
+  return LINE2_AUTO if live_auto else LINE2_MANUAL
 # "좌/우회전 중" while the turn desire is out (controlsd fills it each cycle,
 # events.py turn_in_progress_alert reads it). sub: "" / "sat" (the steering is
 # at its 300 limit) / "slow" (under 10 km/h, where LKAS is off).
@@ -348,6 +382,9 @@ class AtcLaneGuide:
     self.prompt = BLINKER_NONE
     self.last_want = BLINKER_NONE
     self.last_dist = 0.
+    # Whether a tap would move the car on this model frame (speed and room on
+    # the instruction's side): the lane prompt's second line follows it.
+    self.live_auto = False
 
   def _geometry(self, md):
     try:
@@ -365,10 +402,11 @@ class AtcLaneGuide:
       return PROMPT_TURN
     if atc_type.startswith(("atc left", "atc right")) and 0. < dist_m <= PROMPT_TURN_M:
       return PROMPT_TURN
+    return PROMPT_AUTO if self._tap_moves(want, v_ego, room_ok) else PROMPT_MANUAL
+
+  def _tap_moves(self, want, v_ego, room_ok):
     side = self.left if want == BLINKER_LEFT else self.right
-    if room_ok and side.room and v_ego >= PROMPT_AUTO_SPEED_MIN:
-      return PROMPT_AUTO
-    return PROMPT_MANUAL
+    return bool(room_ok and side.room and v_ego >= PROMPT_AUTO_SPEED_MIN)
 
   def trigger_m(self, v_ego):
     return min(self.PROMPT_MAX_M, max(self.PROMPT_MIN_M, v_ego * self.PROMPT_AHEAD_S))
@@ -403,6 +441,7 @@ class AtcLaneGuide:
       self.prompt = BLINKER_NONE
     self.last_want = want
     self.last_dist = float(dist_m)
+    self.live_auto = self._tap_moves(want, v_ego, room_ok)
 
     is_turn = turn_info in (1, 2) or atc_type.startswith(("turn left", "turn right"))
     if is_turn and not self.turn_prompted and 0. < dist_m <= TURN_PROMPT_M:
@@ -414,7 +453,7 @@ class AtcLaneGuide:
       self.t = 0.
       self.prompt = want
       self.kind = PROMPT_TURN
-      PROMPT_STATE.update(kind=self.kind, voice=True)
+      PROMPT_STATE.update(kind=self.kind, voice=True, line2="", line2_changed=False)
     elif not self.prompted:
       trigger = self.trigger_m(v_ego)
       floor = 0.
@@ -427,7 +466,7 @@ class AtcLaneGuide:
         self.t = 0.
         self.prompt = want
         self.kind = self._pick_kind(atc_type, want, v_ego, room_ok, dist_m)
-        PROMPT_STATE.update(kind=self.kind, voice=False)
+        PROMPT_STATE.update(kind=self.kind, voice=False, line2="", line2_changed=False)
     elif self.prompt != BLINKER_NONE:
       self.t += dt
       if self.t >= self.PROMPT_S:   # always the full PROMPT_S, blinker or not
