@@ -2368,6 +2368,9 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     constexpr int HEAD_H = 38;      // title band
     constexpr int PANEL_R = 12;     // panel corner radius
     constexpr int PANEL_GAP = 19;   // the old block's clearance, for the badge gap below
+    // Title band and title text (case E, 2026-12-05; grey band, white text before).
+    const QColor TITLE_BAND(255, 184, 0, 240);
+    const QColor TITLE_COLOR(20, 20, 20);
 
     // Largest size up to ceiling at which text fits max_w, measured once per
     // key: the paint must not re-measure fonts every frame (see 2026-11-25).
@@ -2420,7 +2423,27 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
         title_ink->insert(pt, QFontMetrics(p.font()).tightBoundingRect("페AM"));
       }
       const QRect ink = title_ink->value(pt);
-      drawText(p, c.center().x(), c.top() + HEAD_H / 2 - (ink.top() + ink.height() / 2), label, 235);
+      // Dark titles on the amber band, made heavier by a stroke of their own
+      // colour (2026-12-05, on request: white titles on the grey band did not
+      // stand out; case E of tile_title_cases.png). The Hangul comes from the
+      // CJK fallback, whose Bold is still thin at 24 px, so the stroke is what
+      // makes it bold. One path per title and size, built once.
+      struct TitlePath { QPainterPath path; int advance; };
+      static auto *title_paths = new QHash<QString, TitlePath>;
+      const QString key = label + QChar(0x1f) + QString::number(pt);
+      auto it = title_paths->constFind(key);
+      if (it == title_paths->constEnd()) {
+        QPainterPath path;
+        path.addText(0, 0, p.font(), label);
+        it = title_paths->insert(key, TitlePath{path, QFontMetrics(p.font()).horizontalAdvance(label)});
+      }
+      p.save();
+      p.setRenderHint(QPainter::Antialiasing);
+      p.translate(c.center().x() - it->advance / 2.0, c.top() + HEAD_H / 2 - (ink.top() + ink.height() / 2));
+      p.setPen(QPen(TITLE_COLOR, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+      p.setBrush(TITLE_COLOR);
+      p.drawPath(it->path);
+      p.restore();
     };
     // Centred by the ink of "8" in the body below the title band, or in the
     // part of it above the level bar (bar = true).
@@ -2471,7 +2494,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       p.drawPath(panel_path);
       p.setClipPath(panel_path);
       for (int row = 0; row < 2; row++) {
-        p.fillRect(QRect(tp_left, tp_top + row * CELL_H, 4 * CELL_W, HEAD_H), QColor(60, 64, 70, 235));
+        p.fillRect(QRect(tp_left, tp_top + row * CELL_H, 4 * CELL_W, HEAD_H), TITLE_BAND);
       }
       p.setPen(QPen(QColor(255, 255, 255, 45), 2));
       for (int row = 0; row < 2; row++) {
