@@ -3685,10 +3685,11 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
 
   // A row with `left` from tx and `right` ending at tr, both at the largest
   // size from `from` down to `floor` that keeps them PAIR_GAP apart; left is
-  // elided if even the floor does not fit.
+  // elided if even the floor does not fit. 1 px steps (2026-12-05, on
+  // request): 2 px steps left up to ~40 px empty before the right text.
   auto pairRow = [&](qreal base, const QString &left, const QString &right, int from, int floor) {
     int px = from;
-    for (; px > floor; px -= 2) {
+    for (; px > floor; px--) {
       configFont(p, "Open Sans", px, "Bold");
       const QFontMetricsF fm(p.font());
       if (fm.horizontalAdvance(left) + PAIR_GAP + fm.horizontalAdvance(right) <= avail) break;
@@ -3726,11 +3727,11 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
   }
   // Row 1: the 방면 (elided if need be), the turn word right after it, and
   // `right` (the time left, when a two-line tag takes its row) at the right
-  // end; all at one size, from TF(52) down to TF(40) until they fit.
+  // end; all at one size, from TF(52) down to TF(40) (1 px steps) until they fit.
   auto row1 = [&](const QString &right) {
     const qreal GAP = 14;
     int px = TF(52);
-    for (; px > TF(40); px -= 2) {
+    for (; px > TF(40); px--) {
       configFont(p, "Open Sans", px, "Bold");
       const QFontMetricsF fm(p.font());
       qreal need = fm.horizontalAdvance(tbt);
@@ -3772,7 +3773,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     // run to K(10) short of tr.
     const qreal tag_avail = avail - K(10);
     int px = TF(50);
-    for (; px > TF(34); px -= 2) {
+    for (; px > TF(34); px--) {
       configFont(p, "Open Sans", px, "Bold");
       if (QFontMetricsF(p.font()).horizontalAdvance(sdi) <= tag_avail) break;
     }
