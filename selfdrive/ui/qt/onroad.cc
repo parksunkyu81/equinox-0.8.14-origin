@@ -3721,7 +3721,7 @@ void NvgWindow::drawTurnInfo(QPainter &p) {
     case 5: turn_word = "회전교차로"; break;
     case 6: turn_word = "톨게이트"; break;
     case 7: turn_word = "유턴"; break;
-    case 8: turn_word = "목적지"; break;
+    // 8, the destination: the icon column already says 목적지 (2026-12-05).
     default: break;
   }
   // Row 1: the 방면 (elided if need be), the turn word right after it, and
