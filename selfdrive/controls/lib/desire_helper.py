@@ -188,6 +188,16 @@ ATC_TURN_START_MIN_M = 15.
 # right turns against 10.2 m for left. On 12-01--07-52-24 (4565 s, 12 km/h)
 # the driver was already turning at 24-29 m and the desire came at 24 m.
 ATC_TURN_RIGHT_EXTRA_M = 7.
+# Already in the last lane on the turn's side, with the driver's blinker that
+# way: the turn may start from this far out (2026-12-05, on request). On
+# 2026-12-05--06-12-44 the car steered only 2 of 16 blinker turns: in three
+# (492, 1572, 1711 s) the desire came at 25-43 m but the car was turning at a
+# navigation distance of 15-35 m, 1.0-1.7 s later, and the driver had the
+# wheel first; in another (887 s) the blinker went on at "atc left" 59 m and
+# stayed a waiting lane change through the turn. The last-lane condition keeps
+# the 2026-11-27--01-27-06 case out: two left turns started at 42.7 m from an
+# inner lane and the car steered before it reached the turn lane.
+ATC_TURN_LAST_LANE_M = 60.
 
 
 def turn_start_m(v_ego, right=False):
@@ -1054,6 +1064,17 @@ class DesireHelper:
       start_m = turn_start_m(v_ego, right="right" in self.atc_type)
       if self.atc_turn_open >= DRIVER_TURN_OPEN_FRAMES:
         start_m = ATC_TURN_FORCE_M
+      # The driver's blinker on the instruction's side, from the last lane on
+      # that side: the turn may start from ATC_TURN_LAST_LANE_M. The pre-turn
+      # lane stage ("atc left/right") counts here too -- the car is already in
+      # the lane it asks for -- but only here: from an inner lane it stays a
+      # lane change (2026-12-05--06-12-44 887 s).
+      instr_side = (BLINKER_LEFT if self.atc_type in ("turn left", "atc left") else
+                    BLINKER_RIGHT if self.atc_type in ("turn right", "atc right") else BLINKER_NONE)
+      in_last_lane = (instr_side != BLINKER_NONE and driver_st == instr_side and
+                      side is not None and self._is_last_lane(side))
+      if in_last_lane:
+        start_m = max(start_m, ATC_TURN_LAST_LANE_M)
       if (self.atc_type in ATC_TURN_TYPES and self.maneuver_type == "turn" and
           self.turn_latched == TURN_NONE and self.atc_dist > start_m):
         self.maneuver_type = "lane_change"
@@ -1062,7 +1083,8 @@ class DesireHelper:
       # waiting (or not yet armed) lane change becomes the turn (turn_start_m).
       # Nothing has moved yet in preLaneChange, so nothing is cut short.
       atc_turn_side = (BLINKER_LEFT if self.atc_type == "turn left" else
-                       BLINKER_RIGHT if self.atc_type == "turn right" else BLINKER_NONE)
+                       BLINKER_RIGHT if self.atc_type == "turn right" else
+                       instr_side if in_last_lane else BLINKER_NONE)
       if (atc_turn_side != BLINKER_NONE and driver_st == atc_turn_side and
           0. < self.atc_dist <= start_m and
           self.lane_change_state in (LaneChangeState.off, LaneChangeState.preLaneChange)):
