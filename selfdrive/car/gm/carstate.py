@@ -6,8 +6,7 @@ from opendbc.can.can_define import CANDefine
 from opendbc.can.parser import CANParser
 from selfdrive.car.interfaces import CarStateBase
 from selfdrive.car.gm.values import DBC, CAR, EV_CAR, AccState, CanBus, STEER_THRESHOLD
-from selfdrive.car.gm.bsm_raw_log import BsmRawLog, BUTTON_RAW_LOG_PATH
-from selfdrive.car.gm.distance_button_log import DistanceButtonLog, TurnSignalLog
+from selfdrive.car.gm.turn_signal_log import TurnSignalLog
 from common.realtime import sec_since_boot
 
 
@@ -22,11 +21,6 @@ class CarState(CarStateBase):
     self.adaptive_Cruise = False
     self.enable_lkas = False
     self.main_on = False
-    # Follow-distance button, logged per press until it is confirmed on this
-    # car (distance_button_log.py). self.distance_button holds its live state.
-    self.distance_button_log = DistanceButtonLog()
-    self.distance_button = False
-    self.button_raw_log = BsmRawLog(BUTTON_RAW_LOG_PATH)
     self.turn_signal_log = TurnSignalLog()
 
   def update(self, pt_cp, loopback_cp):
@@ -131,15 +125,6 @@ class CarState(CarStateBase):
 
     ret.cruiseState.enabled = self.main_on or ret.adaptiveCruise
 
-    now = sec_since_boot()
-    self.distance_button = self.distance_button_log.update(
-      pt_cp.vl["ASCMSteeringButton"]["DistanceButton"], now, ret.vEgo)
-
-    btn = pt_cp.vl["ASCMSteeringButton"]
-    self.button_raw_log.update((btn["RawByte0"], btn["RawByte1"], btn["RawByte2"], btn["RawByte3"],
-                                btn["RawByte4"], btn["RawByte5"], btn["RawByte6"]),
-                               now, ret.vEgo, ret.leftBlinker, ret.rightBlinker, ret.steeringAngleDeg)
-
     bsm = pt_cp.vl["BCMBlindSpotMonitor"]
     # Side Blind Zone Alert: byte 0 bit 6 left, bit 7 right. Identified on the
     # 2026-11-25 drive from bsm_raw.jsonl against the model's lanes: with the
@@ -150,7 +135,7 @@ class CarState(CarStateBase):
     ret.leftBlindspot = bsm["LeftBSM"] == 1
     ret.rightBlindspot = bsm["RightBSM"] == 1
     # The raw-byte change log that found those bits is gone (23 us a frame on
-    # the EON); bsm_raw_log.py still logs the steering-wheel button bytes.
+    # the EON).
 
     return ret
 
@@ -181,13 +166,12 @@ class CarState(CarStateBase):
       ("LKADriverAppldTrq", "PSCMStatus"),
       ("LKATorqueDelivered", "PSCMStatus"),
       ("LKATorqueDeliveredStatus", "PSCMStatus"),
-      ("DistanceButton", "ASCMSteeringButton"),
       ("TractionControlOn", "ESPStatus"),
       ("CruiseMainOn", "ECMEngineStatus"),
       ("Brake_Pressed", "ECMEngineStatus"),
       ("LeftBSM", "BCMBlindSpotMonitor"),
       ("RightBSM", "BCMBlindSpotMonitor"),
-    ] + [(f"RawByte{i}", "ASCMSteeringButton") for i in range(7)]
+    ]
 
     checks = [
       ("BCMTurnSignals", 1),
