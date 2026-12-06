@@ -2512,6 +2512,8 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       for (int row = 0; row < 2; row++) {
         p.fillRect(QRect(tp_left, tp_top + row * CELL_H, 4 * CELL_W, HEAD_H), TITLE_BAND);
         p.fillRect(QRect(tp_left, tp_top + row * CELL_H + HEAD_H - TITLE_LINE_H, 4 * CELL_W, TITLE_LINE_H), TITLE_COLOR);
+        // The second row's band gets the same line along its top (2026-12-07, on request).
+        if (row > 0) p.fillRect(QRect(tp_left, tp_top + row * CELL_H, 4 * CELL_W, TITLE_LINE_H), TITLE_COLOR);
       }
       p.setPen(QPen(QColor(255, 255, 255, 45), 2));
       for (int row = 0; row < 2; row++) {
