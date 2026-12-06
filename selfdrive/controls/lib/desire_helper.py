@@ -196,9 +196,11 @@ ATC_TURN_RIGHT_EXTRA_M = 7.
 # wheel first; in another (887 s) the blinker went on at "atc left" 59 m and
 # stayed a waiting lane change through the turn. The last-lane condition keeps
 # the 2026-11-27--01-27-06 case out: two left turns started at 42.7 m from an
-# inner lane and the car steered before it reached the turn lane. For a left
-# turn ("turn left") that case is let back in, on request, the same day: see
-# left_any_lane in _update_atc.
+# inner lane and the car steered before it reached the turn lane. A left turn
+# from any lane was let back in the same day (747c3f4d, 0716274f) and taken
+# out again on 2026-12-07: on 2026-12-06--11-22-29 it started both left turns
+# at 43-48 m, the car steered 7-20 deg left from 40 m, and the driver pushed
+# it back at 28-33 m, which cancelled the turn for good (1680, 1699 s).
 ATC_TURN_LAST_LANE_M = 60.
 
 
@@ -307,6 +309,16 @@ TURN_CANCEL_MAX_HEADING_DEG = 10.
 # 11-27--01-27-06 (497-501 s) the driver held a left turn off at 21-9 m with
 # the wheel at -17..-36 deg; without this rule the desire stayed on.
 TURN_CANCEL_WHEEL_AGAINST_DEG = 5.
+# A push back before the turn has begun -- no heading gained yet and the ATC
+# point still beyond turn_start_m(v) -- is the driver holding off an early
+# start, not refusing the turn: the desire pauses and starts again by itself
+# once the point is inside turn_start_m(v), with no blinker off -> on.
+# 2026-12-06--11-22-29: both left turns (1680, 1699 s) started at 43-48 m, the
+# car steered 7-20 deg left from 40 m, the driver pushed it back at 28-33 m
+# (0.6-1.0 s, -1.2..-2.6), and the cancel lock left both turns without a
+# desire at the intersection; turn_start_m was 22-24 m there. The other
+# blinker, and any push once the point is inside turn_start_m, still cancel.
+TURN_EARLY_PAUSE_MAX_HEADING_DEG = TURN_CANCEL_MAX_HEADING_DEG
 
 
 class DesireHelper:
@@ -383,6 +395,7 @@ class DesireHelper:
     # driver cancel lock (see the comment above DesireHelper)
     self.turn_cancel_lock = False
     self.turn_cancel_saw_off = False   # the blinker has been off since the cancel
+    self.turn_early_pause = False      # pushed back before the turn (TURN_EARLY_PAUSE_*)
     self.turn_opp_press_t = 0.         # driver pushing against the latched turn this long
     # Time since the driver last pressed the wheel each way (TURN_HOLD_RELEASE_S).
     self.drv_free_left_t = 1e3
@@ -484,7 +497,8 @@ class DesireHelper:
 
   def _update_driver_turn(self, carstate, active, driver_st):
     """Start a turn desire from the driver's blinker alone (DRIVER_TURN_*)."""
-    if self.turn_by_driver or self.turn_latched != TURN_NONE or self.turn_cancel_lock:
+    if (self.turn_by_driver or self.turn_latched != TURN_NONE or self.turn_cancel_lock or
+        self.turn_early_pause):
       self.driver_turn_open = 0
       return
     left = driver_st == BLINKER_LEFT
@@ -896,6 +910,8 @@ class DesireHelper:
       self.lane_change_direction = LaneChangeDirection.none
       if reason == "done":
         self.turn_disable_count = int(TURN_REARM_S / DT_MDL)
+      elif reason == "cancel" and self._early_push(opposite_blinker, v, left):
+        self.turn_early_pause = True
       elif reason == "cancel":
         self.turn_cancel_lock = True
         self.turn_cancel_saw_off = driver_st == BLINKER_NONE
@@ -909,6 +925,13 @@ class DesireHelper:
     self.lane_change_state = LaneChangeState.off
     self.lane_change_direction = LaneChangeDirection.left if left else LaneChangeDirection.right
     self.atc_owner = not self.turn_by_driver
+
+  def _early_push(self, opposite_blinker, v_ego, left):
+    """A push back on an ATC turn that has not begun yet (TURN_EARLY_PAUSE_*)."""
+    return (not opposite_blinker and not self.turn_by_driver and
+            self.atc_type in ATC_TURN_TYPES and
+            self.turn_heading_deg < TURN_EARLY_PAUSE_MAX_HEADING_DEG and
+            self.atc_dist > turn_start_m(v_ego, right=not left))
 
   def _get_selected_side(self, blinker_state):
     return self.left if blinker_state == BLINKER_LEFT else self.right
@@ -1075,16 +1098,13 @@ class DesireHelper:
                     BLINKER_RIGHT if self.atc_type in ("turn right", "atc right") else BLINKER_NONE)
       in_last_lane = (instr_side != BLINKER_NONE and driver_st == instr_side and
                       side is not None and self._is_last_lane(side))
-      # A left turn ("turn left", not the lane stage) takes the 60 m from any
-      # lane (2026-12-05, on request): at 492 and 1572 s of 12-05--06-12-44
-      # the model saw a lane further left (a second turn lane, or the oncoming
-      # side) and the desire came only 0.1-1.3 s before the car was turning.
-      # The lane stage ("atc left") counts too (2026-12-06): ATC names it
-      # "turn left" only from ~43 m, so with "turn left" alone the 60 m never
-      # applied (2026-12-05--11-55-11: all four left turns started at 43 m).
-      left_any_lane = self.atc_type in ("turn left", "atc left") and driver_st == BLINKER_LEFT
-      if in_last_lane or left_any_lane:
+      if in_last_lane:
         start_m = max(start_m, ATC_TURN_LAST_LANE_M)
+      # A turn the driver pushed back before it began waits for turn_start_m(v)
+      # (TURN_EARLY_PAUSE_*), then starts again on its own.
+      if self.turn_early_pause and (self.atc_type not in ATC_TURN_TYPES or not driver_enabled or
+                                    self.atc_dist <= turn_start_m(v_ego, right="right" in self.atc_type)):
+        self.turn_early_pause = False
       if (self.atc_type in ATC_TURN_TYPES and self.maneuver_type == "turn" and
           self.turn_latched == TURN_NONE and self.atc_dist > start_m):
         self.maneuver_type = "lane_change"
@@ -1092,7 +1112,7 @@ class DesireHelper:
       # Close to an ATC turn point with the driver's blinker on that side, a
       # waiting (or not yet armed) lane change becomes the turn (turn_start_m).
       # Nothing has moved yet in preLaneChange, so nothing is cut short.
-      atc_turn_side = (BLINKER_LEFT if self.atc_type == "turn left" or left_any_lane else
+      atc_turn_side = (BLINKER_LEFT if self.atc_type == "turn left" else
                        BLINKER_RIGHT if self.atc_type == "turn right" else
                        instr_side if in_last_lane else BLINKER_NONE)
       if (atc_turn_side != BLINKER_NONE and driver_st == atc_turn_side and
@@ -1111,7 +1131,8 @@ class DesireHelper:
         new_point_close = (self.turn_rearm_new_point and self.atc_type in ("turn left", "turn right") and
                            0. < self.atc_dist <= start_m)
         rearm_hold = self.turn_disable_count > 0 and not new_point_close
-        if rearm_hold or self.turn_cancel_lock or not (driver_enabled or self.atc_turn_confirmed):
+        if (rearm_hold or self.turn_cancel_lock or self.turn_early_pause or
+            not (driver_enabled or self.atc_turn_confirmed)):
           self.turn_direction = TURN_NONE
           self.lane_change_direction = LaneChangeDirection.none
         else:
