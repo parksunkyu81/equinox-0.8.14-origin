@@ -2372,11 +2372,13 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     constexpr int HEAD_H = 44;      // title band (38 before 2026-12-06)
     constexpr int PANEL_R = 12;     // panel corner radius
     constexpr int PANEL_GAP = 19;   // the old block's clearance, for the badge gap below
-    // Title band and title text: near-white band, black Noto Sans KR Bold up to
-    // 30 px (case E of tile_title_cases2.png, 2026-12-06; the amber band with
+    // Title band and title text: near-black band, white Noto Sans KR Bold up to
+    // 30 px, a 2 px white line under the band (2026-12-07, on request: the
+    // 12-06 white band with black titles, colours swapped; the amber band with
     // stroked Open Sans titles before blurred the Hangul).
-    const QColor TITLE_BAND(240, 240, 240, 245);
-    const QColor TITLE_COLOR(15, 15, 15);
+    const QColor TITLE_BAND(15, 15, 15, 245);
+    const QColor TITLE_COLOR(240, 240, 240);
+    constexpr int TITLE_LINE_H = 2;
     const QString TITLE_FONT = "Noto Sans KR";
 
     // Largest size up to ceiling at which text fits max_w, measured once per
@@ -2509,6 +2511,7 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
       p.setClipPath(panel_path);
       for (int row = 0; row < 2; row++) {
         p.fillRect(QRect(tp_left, tp_top + row * CELL_H, 4 * CELL_W, HEAD_H), TITLE_BAND);
+        p.fillRect(QRect(tp_left, tp_top + row * CELL_H + HEAD_H - TITLE_LINE_H, 4 * CELL_W, TITLE_LINE_H), TITLE_COLOR);
       }
       p.setPen(QPen(QColor(255, 255, 255, 45), 2));
       for (int row = 0; row < 2; row++) {
