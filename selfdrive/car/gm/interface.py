@@ -226,16 +226,28 @@ class CarInterface(CarInterfaceBase):
         ret.longitudinalTuning.kiV = [0.16, 0.12, 0.08]"""
 
         # 가속감이 줄어들고, 더 부드러운 가속 및 감속이 가능해지며, 연비가 개선
-        ret.longitudinalTuning.kpBP = [0., 30. * CV.KPH_TO_MS, 50. * CV.KPH_TO_MS, 60. * CV.KPH_TO_MS,
-                                       80. * CV.KPH_TO_MS, 130. * CV.KPH_TO_MS]
-        ret.longitudinalTuning.kpV = [0.85, 0.6, 0.55, 0.5, 0.45, 0.4]  # Reduced kpV values for smoother acceleration
+        # 10-50 km/h kp lowered (2026-12-07): at 10-30 km/h the car swung its
+        # acceleration by > 0.6 m/s^2 within 2 s 7-10 times a minute against
+        # 1.5 at 50-80, and the PID part moved more than the plan (range p50
+        # 0.37 vs 0.25). Closed-loop pedal sim (25 drives 12-01..06, plant
+        # fitted from the logs) with the delay below: swings 10-20 km/h
+        # 5.4 -> 3.9 /min, 20-30 1.9 -> 1.5, 30-50 0.74 -> 0.51, speed
+        # tracking 0.02-0.03 m/s looser. 0 km/h stays 0.85 for launches.
+        ret.longitudinalTuning.kpBP = [0., 10. * CV.KPH_TO_MS, 30. * CV.KPH_TO_MS, 50. * CV.KPH_TO_MS,
+                                       60. * CV.KPH_TO_MS, 80. * CV.KPH_TO_MS, 130. * CV.KPH_TO_MS]
+        ret.longitudinalTuning.kpV = [0.85, 0.62, 0.5, 0.5, 0.5, 0.45, 0.4]
         #ret.longitudinalTuning.kpV = [0.8, 0.74, 0.66, 0.61, 0.56, 0.51, 0.46, 0.42, 0.38]
         ret.longitudinalTuning.kiBP = [0., 25. * CV.KPH_TO_MS, 130. * CV.KPH_TO_MS]
         # ret.longitudinalTuning.kiV = [0.18, 0.13, 0.1]  # [0.1, 0.075, 0.05] Ki 값을 높이면 시스템이 오차를 빠르게 보상하려고 하여 반응이 빨라짐
         ret.longitudinalTuning.kiV = [0.16, 0.12, 0.08]
 
-        ret.longitudinalActuatorDelayLowerBound = 0.05  # 값을 줄이면 액츄에이터의 지연시간이 감소하여 보다 빠른 응답
-        ret.longitudinalActuatorDelayUpperBound = 0.1
+        # Measured pedal -> acceleration lag (2026-12-07, 25 drives): the
+        # pedal command shows in d(vEgo)/dt after ~0.35 s (plant fit: 0.35 s
+        # dead time + 0.1 s lag at 10-30 km/h, 0.25 + 0.2 at 30-50). 0.05/0.1
+        # read the plan's acceleration for "now", so it arrived ~0.3 s late and
+        # the PID chased the speed error it left.
+        ret.longitudinalActuatorDelayLowerBound = 0.3
+        ret.longitudinalActuatorDelayUpperBound = 0.4
 
         ret.steerLimitTimer = 0.4
         ret.radarTimeStep = 0.0667  # GM radar runs at 15Hz instead of standard 20Hz
