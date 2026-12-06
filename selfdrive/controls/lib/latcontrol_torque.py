@@ -3,6 +3,7 @@
 import math
 
 from cereal import log
+from common.realtime import DT_CTRL
 from common.numpy_fast import clip, interp
 from selfdrive.controls.lib.latcontrol import LatControl, MIN_STEER_SPEED
 from selfdrive.controls.lib.pid import PIDController
@@ -93,6 +94,57 @@ def driver_yield_limit(v_ego, driver_torque, output_torque, desired_lat_accel, a
   return None
 
 
+# Never push against a driver who helps a tight low-speed turn.
+#
+# Under 20 km/h the plan reads tight bends too gently, so a driver adding
+# torque toward the turn soon has the car past the plan, and the PID then
+# steers back against the hand: rlog 2026-12-01..06 (839 segments, 193 such
+# episodes, driver p50 1.41 Nm toward the turn) had the command pointing
+# against the turn 24% of that time, and only 0.07 of full toward it (p50).
+# While the driver pushes toward the turn the command may not point against
+# it; it can still ease off to zero. Open-loop replay through the GM limiter:
+# against-the-turn time 24% -> 1%, toward-turn command p50 0.07 -> 0.10, and
+# after the hand lets go the extra heading is p90 1.5 deg, max 8.5 deg even
+# at the nominal 1.6 m/s^2 per full command (about a third of that at the
+# 0.5 m/s^2 this car really makes at 10-20 km/h). Also holding the pre-help
+# command (0.20) tripled that after-release heading for ~0.05 m/s^2 more
+# assist, so it was left out. driver_yield_limit still caps a push past the
+# plan in the other direction.
+DRIVER_HELP_MAX_SPEED = 20.0 / 3.6
+DRIVER_HELP_DES_MIN = 0.6        # m/s^2, a tight bend
+DRIVER_HELP_DES_OFF = 0.4
+DRIVER_HELP_ON_NM = 1.0          # toward the turn, same as STEER_THRESHOLD
+DRIVER_HELP_OFF_NM = 0.5
+DRIVER_HELP_OFF_S = 0.1
+
+
+class DriverHelpFloor:
+  """Track a driver helping the turn; update() returns the turn's lateral
+  accel direction (+1/-1) while the command must not point against it, else 0."""
+  def __init__(self):
+    self.reset()
+
+  def reset(self):
+    self.direction = 0.0
+    self.off_t = 0.0
+
+  def update(self, v_ego, driver_torque, desired_lat_accel):
+    # Driver torque pushes lateral accel toward -sign(driver_torque).
+    des_dir = 1.0 if desired_lat_accel > 0 else -1.0
+    if self.direction == 0.0:
+      if (v_ego < DRIVER_HELP_MAX_SPEED and abs(desired_lat_accel) >= DRIVER_HELP_DES_MIN and
+          -driver_torque * des_dir >= DRIVER_HELP_ON_NM):
+        self.direction = des_dir
+        self.off_t = 0.0
+    else:
+      help_nm = -driver_torque * self.direction
+      self.off_t = self.off_t + DT_CTRL if help_nm < DRIVER_HELP_OFF_NM else 0.0
+      if (self.off_t >= DRIVER_HELP_OFF_S - 1e-6 or abs(desired_lat_accel) < DRIVER_HELP_DES_OFF or
+          v_ego >= DRIVER_HELP_MAX_SPEED or des_dir != self.direction):
+        self.reset()
+    return self.direction
+
+
 class LatControlTorque(LatControl):
   def __init__(self, CP, CI):
     super().__init__(CP, CI)
@@ -121,10 +173,12 @@ class LatControlTorque(LatControl):
     }
     self._last_requested_steer = 0.0
     self._last_applied_steer = 0.0
+    self.driver_help = DriverHelpFloor()
 
   def reset(self):
     super().reset()
     self.pid.reset()
+    self.driver_help.reset()
     self._last_requested_steer = 0.0
     self._last_applied_steer = 0.0
 
@@ -167,6 +221,7 @@ class LatControlTorque(LatControl):
       output_torque = 0.0
       angle_steers_des = 0.0
       pid_log.active = False
+      self.driver_help.reset()
       self._last_requested_steer = 0.0
       self._last_applied_steer = 0.0
     else:
@@ -227,6 +282,11 @@ class LatControlTorque(LatControl):
         desired_lateral_accel, actual_lateral_accel)
       if yield_cap is not None:
         output_torque = clip(output_torque, -yield_cap, yield_cap)
+      help_dir = self.driver_help.update(CS.vEgo, CS.steeringTorque, desired_lateral_accel)
+      if help_dir > 0:
+        output_torque = max(output_torque, 0.0)
+      elif help_dir < 0:
+        output_torque = min(output_torque, 0.0)
 
       angle_steers_des = math.degrees(
         VM.get_steer_from_curvature(
