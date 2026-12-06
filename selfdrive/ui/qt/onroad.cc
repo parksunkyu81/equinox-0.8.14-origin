@@ -4000,14 +4000,15 @@ void NvgWindow::drawThermal(QPainter &p) {
   // The fit and the two ink heights depend only on col_w, so they are worked
   // out once per width: the loop below used to run on every paint, up to 22
   // tightBoundingRect calls (glyph outlines) each time.
-  constexpr int LABEL_PT = 21;   // 25 before the 2026-12-04 shrink
+  // Both fonts 10% larger with the strip's 10% height (2026-12-07, on request).
+  constexpr int LABEL_PT = 23;   // 21 + 10%; 25 before the 2026-12-04 shrink
   // The widest reading's ink, a few px under the 85 px column so the three
   // readings sit close but apart (96 in 113 px columns before).
-  constexpr int VALUE_FIT_W = 76;
-  static int fit_col_w = -1, value_pt = 36, val_ink_h = 0, lab_ink_h = 0;
+  constexpr int VALUE_FIT_W = 84;   // 76 + 10%, still inside the 94 px column
+  static int fit_col_w = -1, value_pt = 40, val_ink_h = 0, lab_ink_h = 0;
   if (col_w != fit_col_w) {
     fit_col_w = col_w;
-    value_pt = 36;
+    value_pt = 40;
     for (; value_pt > 20; value_pt--) {
       configFont(p, "Open Sans", value_pt, "Bold");
       // Fitted to 96 px, what the 102 px columns of the 338 px strip allowed:
