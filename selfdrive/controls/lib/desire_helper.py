@@ -64,6 +64,16 @@ ATC_TAP_S = 0.5
 # The ATC tap works from this speed (2026-11-23: was LANE_CHANGE_LOW_SPEED,
 # 30 km/h; the pre-turn lane changes on the 22-42-17 drive came at 13-23 km/h).
 ATC_TAP_SPEED_MIN = 15 * CV.KPH_TO_MS
+# Under a fork instruction ("fork left/right") with the driver's blinker on the
+# fork's side, the driver pushing the wheel that way this long starts the change
+# without SideState.room, and also inside ATC_FORK_NO_LANE_CHANGE_M (2026-12-08,
+# on request). At an exit the new lane has no outer line yet (prob 0.0-0.1) and
+# the road edge reads 0.6-3.0 m from our line, so room stayed false: of 13 fork
+# blinkers (2026-11-23..12-07) 2 finished; on 2026-12-06--07-17-49 (1666 s,
+# 2264 s) the blinker went on at 148-158 m, the change waited 6-8 s on 공간 없음
+# while the driver pushed toward the exit for 2.5-3 s, the 60 m block followed
+# and the car went straight past the fork. A car beside still holds it.
+ATC_FORK_PUSH_S = 0.3
 
 # lateralPlan.laneChangeHoldReason (_hold_reason): why a waiting change that
 # would otherwise start cannot start now.
@@ -432,6 +442,7 @@ class DesireHelper:
     self.atc_stale_blinker = BLINKER_NONE  # driver blinker already on when it started
     self.atc_tap_t = 0.              # driver's blinker on this long on the ATC path
     self.atc_tap_used = False        # this tap already moved the car one lane
+    self.fork_push_t = 0.            # driver pushing toward the blinker this long (ATC_FORK_PUSH_S)
     self.auto_start_pending = False  # waiting change will still start by itself (_auto_start_pending)
     self.hold_reason = HOLD_NONE     # why that waiting change cannot start now (_hold_reason)
     self.atc_blinker = BLINKER_NONE  # side ATC asks for this frame (UI / log)
@@ -1048,6 +1059,10 @@ class DesireHelper:
     blinker_state = driver_st if driver_enabled else atc_st
 
     self.atc_tap_t = self.atc_tap_t + DT_MDL if driver_enabled else 0.
+    push_toward = carstate.steeringPressed and (
+      (driver_st == BLINKER_LEFT and carstate.steeringTorque > 0) or
+      (driver_st == BLINKER_RIGHT and carstate.steeringTorque < 0))
+    self.fork_push_t = self.fork_push_t + DT_MDL if push_toward else 0.
     if driver_enabled and not self.prev_driver_enabled:
       # A fresh blinker (tap) is the go-ahead for the next lane.
       self.next_lane_change = False
@@ -1263,6 +1278,14 @@ class DesireHelper:
               # point no change starts either (_near_point_no_lane_change).
               if self._near_point_no_lane_change():
                 can_start = False
+              # At a fork the driver's push toward the fork's side is the go-ahead
+              # even without room, and inside the fork block (ATC_FORK_PUSH_S).
+              fork_side = (BLINKER_LEFT if self.atc_type == "fork left" else
+                           BLINKER_RIGHT if self.atc_type == "fork right" else BLINKER_NONE)
+              if (fork_side != BLINKER_NONE and driver_st == fork_side and self.atc_dist > 0. and
+                  self.fork_push_t >= ATC_FORK_PUSH_S and not self.atc_tap_used and
+                  v_ego >= ATC_TAP_SPEED_MIN and not side.side_object_detected and not bsd_active):
+                can_start = True
               if can_start:
                 self.atc_tap_used = True
                 self.lane_change_state = LaneChangeState.laneChangeStarting
