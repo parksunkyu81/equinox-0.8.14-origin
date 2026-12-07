@@ -3531,9 +3531,11 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
   if (engaged && !turning && !changing && ndaFresh(sm)) {
     const bool left_on = car_state.getLeftBlinker();
     const float dist = sm["roadLimitSpeed"].getRoadLimitSpeed().getXDistToTurn();
-    turn_wait = ((left_on && (atc == "atc left" || atc == "turn left")) ||
-                 (!left_on && (atc == "atc right" || atc == "turn right"))) &&
-                dist > 0.f && dist <= 100.f;
+    // ATC_TURN_SIDE_NO_LANE_CHANGE_M (500 m, desire_helper.py, 2026-12-08):
+    // the turn-side blinker never starts a lane change there, at any stage.
+    turn_wait = ((left_on && (atc.startsWith("atc left") || atc.startsWith("turn left"))) ||
+                 (!left_on && (atc.startsWith("atc right") || atc.startsWith("turn right")))) &&
+                dist > 0.f && dist <= 500.f;
   }
 
   QString text;

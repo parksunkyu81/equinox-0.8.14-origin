@@ -222,6 +222,15 @@ def turn_start_m(v_ego, right=False):
 # after each. 100 m stops the 68, 88 and 89 m ones; the day's completed ATC lane
 # changes all started 123 m or further out.
 ATC_TURN_NO_LANE_CHANGE_M = 100.
+# A blinker on the turn's own side is the turn signal, not a lane request: no
+# lane change toward the turn starts this far out of the point, at any stage of
+# the instruction (prepare / atc / turn). The blinker waits and becomes the turn
+# at turn_start_m(v) (2026-12-08, on request: "dangerous"). On the 2026-12-07
+# drives seven turn-side lane changes started 111-334 m out (00-20-30 656 s
+# 334 m, 2404 s 134 m, 2506/2512 s 264/222 m; 06-54-05 1643 s 118 m; 09-03-23
+# 132 s 111 m, 342 s 265 m), all under the turn's own instruction, and the
+# driver pushed every one of them back.
+ATC_TURN_SIDE_NO_LANE_CHANGE_M = 500.
 # No lane change starts this close to a fork (나들목 / 갈림길) point either, on
 # any path: the ATC tap, the driver path's automatic start or a nudge, and on
 # either side. The ATC rule above was made for turns only, and the driver path
@@ -710,12 +719,17 @@ class DesireHelper:
     whichever blinker: no lane change may start (2026-12-02). Before, the
     turn rule held only on the ATC path, so a blinker on the other side, or
     one after the driver had cancelled the instruction, went to the driver
-    path and could start a change right before the point."""
+    path and could start a change right before the point. A change toward
+    the turn's own side is held from ATC_TURN_SIDE_NO_LANE_CHANGE_M."""
     if not self.atc_dist > 0.:
       return False
     if self.atc_type.startswith(("fork left", "fork right")):
       return self.atc_dist <= ATC_FORK_NO_LANE_CHANGE_M
     if self.atc_type.startswith(ATC_TURN_TYPES):
+      turn_dir = (LaneChangeDirection.left if self.atc_type.startswith(("turn left", "atc left")) else
+                  LaneChangeDirection.right)
+      if self.lane_change_direction == turn_dir:
+        return self.atc_dist <= ATC_TURN_SIDE_NO_LANE_CHANGE_M
       return self.atc_dist <= ATC_TURN_NO_LANE_CHANGE_M
     return False
 
