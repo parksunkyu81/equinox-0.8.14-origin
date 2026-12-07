@@ -273,6 +273,20 @@ TURN_NEAR_MIN_M = 8.
 TURN_NEAR_MAX_HEADING_DEG = 15.
 TURN_NEAR_PATH_X = 20.
 TURN_NEAR_BENT_M = 2.
+# Past-point re-pulse. The navigation's turn point can come well before the
+# real corner, and at it the instruction moves on to the next one, so the
+# near re-pulse (keyed to the live navigation distance) stops just when it is
+# needed. 2026-12-07--06-54-05: two right turns (1100, 1949 s) got the desire
+# at 25-34 m and the model's turnRight rose to 0.93-0.99, but the corner came
+# 51 and 18 m past the navigation point; by then the model's turn probability
+# was 0.01-0.20, the path straight, and the driver turned the wheel himself
+# (-2.4..-2.8). The left turns of that drive were turned 3-10 m before the
+# point. So while an ATC turn is latched, from the point (by the car's own
+# travel since the turn started: turn_point_left) to TURN_PAST_POINT_M past
+# it, the same re-pulse runs with the same guards (path still unbent, heading
+# under TURN_NEAR_MAX_HEADING_DEG). The 0..TURN_NEAR_MIN_M gap before the
+# point stays quiet. The latch itself still ends at TURN_ABORT_DIST_M.
+TURN_PAST_POINT_M = 60.
 
 # Driver cancel lock. The driver steering against a turn desire (or putting
 # the other blinker on) ends it ("cancel" in _apply_turn_latch). Before
@@ -381,6 +395,7 @@ class DesireHelper:
     self.turn_desire_state = False
     self.turn_disable_count = 0
     self.turn_point_left = 0.        # what is left of the point the last turn was for [m]
+    self.turn_had_point = False      # the latched turn started with a navigation point ahead
     self.turn_rearm_new_point = False  # navigation shows a new point (TURN_REARM_NEW_POINT_M)
     self.blinker_ignore = False
     self.atc_type = ""
@@ -545,7 +560,8 @@ class DesireHelper:
       self.turn_near_clock += DT_MDL
       if fire:
         self.turn_near_clock = 0.
-      elif (self.atc_owner and not self.turn_by_driver and TURN_NEAR_MIN_M <= self.atc_dist <= TURN_NEAR_REPULSE_M and
+      elif (self.atc_owner and not self.turn_by_driver and
+            (TURN_NEAR_MIN_M <= self.atc_dist <= TURN_NEAR_REPULSE_M or self._past_point()) and
             self.turn_heading_deg < TURN_NEAR_MAX_HEADING_DEG and
             self.turn_near_clock >= TURN_REPULSE_PERIOD_S and self._path_unbent()):
         self.turn_near_clock = 0.
@@ -555,6 +571,12 @@ class DesireHelper:
     if self.turn_repulse_left > 0:
       self.turn_repulse_left -= 1
       self.desire = Desire.none
+
+  def _past_point(self):
+    """A latched ATC turn whose navigation point is behind the car, by less than
+    TURN_PAST_POINT_M (TURN_PAST_POINT_M; turn_point_left from the car's travel)."""
+    return (self.turn_latched != TURN_NONE and self.turn_had_point and
+            -TURN_PAST_POINT_M < self.turn_point_left <= 0.)
 
   def _path_unbent(self):
     """The model's path at TURN_NEAR_PATH_X is less than TURN_NEAR_BENT_M toward the turn side."""
@@ -850,6 +872,7 @@ class DesireHelper:
         return
       self.turn_latched = self.turn_direction
       self.turn_point_left = max(0., self.atc_dist)
+      self.turn_had_point = self.atc_dist > 0.
       self.turn_rearm_new_point = False
       self.turn_heading_deg = 0.
       self.turn_dist_m = 0.
