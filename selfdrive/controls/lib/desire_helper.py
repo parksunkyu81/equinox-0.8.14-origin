@@ -73,6 +73,10 @@ ATC_TAP_SPEED_MIN = 15 * CV.KPH_TO_MS
 # 2264 s) the blinker went on at 148-158 m, the change waited 6-8 s on 공간 없음
 # while the driver pushed toward the exit for 2.5-3 s, the 60 m block followed
 # and the car went straight past the fork. A car beside still holds it.
+# After the driver cancelled the fork ("fork ... canceled": a push the other way,
+# auto_turn_control.FORK_CANCEL_PRESS_S) the push works again once the blinker
+# toward the fork is put on afresh (2026-12-08: on 12-07--00-20-30 the driver
+# cancelled at 297 m, put the blinker back on at 137 m and changed lanes).
 ATC_FORK_PUSH_S = 0.3
 
 # lateralPlan.laneChangeHoldReason (_hold_reason): why a waiting change that
@@ -443,6 +447,7 @@ class DesireHelper:
     self.atc_tap_t = 0.              # driver's blinker on this long on the ATC path
     self.atc_tap_used = False        # this tap already moved the car one lane
     self.fork_push_t = 0.            # driver pushing toward the blinker this long (ATC_FORK_PUSH_S)
+    self.fork_cancel_off = False     # the fork-side blinker went off after a fork cancel
     self.auto_start_pending = False  # waiting change will still start by itself (_auto_start_pending)
     self.hold_reason = HOLD_NONE     # why that waiting change cannot start now (_hold_reason)
     self.atc_blinker = BLINKER_NONE  # side ATC asks for this frame (UI / log)
@@ -1063,6 +1068,18 @@ class DesireHelper:
       (driver_st == BLINKER_LEFT and carstate.steeringTorque > 0) or
       (driver_st == BLINKER_RIGHT and carstate.steeringTorque < 0))
     self.fork_push_t = self.fork_push_t + DT_MDL if push_toward else 0.
+    # The fork instruction's side ("fork left/right", also after a cancel; not
+    # "prepare") and whether a push toward it may start the change (ATC_FORK_PUSH_S).
+    fork_side = (BLINKER_NONE if self.atc_type.endswith("prepare") else
+                 BLINKER_LEFT if self.atc_type.startswith("fork left") else
+                 BLINKER_RIGHT if self.atc_type.startswith("fork right") else BLINKER_NONE)
+    fork_canceled = self.atc_type.endswith("canceled")
+    if not fork_canceled:
+      self.fork_cancel_off = False
+    elif driver_st != fork_side:
+      self.fork_cancel_off = True
+    fork_push_ok = (fork_side != BLINKER_NONE and driver_st == fork_side and
+                    (not fork_canceled or self.fork_cancel_off))
     if driver_enabled and not self.prev_driver_enabled:
       # A fresh blinker (tap) is the go-ahead for the next lane.
       self.next_lane_change = False
@@ -1280,9 +1297,7 @@ class DesireHelper:
                 can_start = False
               # At a fork the driver's push toward the fork's side is the go-ahead
               # even without room, and inside the fork block (ATC_FORK_PUSH_S).
-              fork_side = (BLINKER_LEFT if self.atc_type == "fork left" else
-                           BLINKER_RIGHT if self.atc_type == "fork right" else BLINKER_NONE)
-              if (fork_side != BLINKER_NONE and driver_st == fork_side and self.atc_dist > 0. and
+              if (fork_push_ok and self.atc_dist > 0. and
                   self.fork_push_t >= ATC_FORK_PUSH_S and not self.atc_tap_used and
                   v_ego >= ATC_TAP_SPEED_MIN and not side.side_object_detected and not bsd_active):
                 can_start = True

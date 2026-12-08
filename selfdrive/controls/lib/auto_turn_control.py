@@ -190,6 +190,14 @@ def _int(v, default):
     return default
 
 
+# A push against a fork instruction cancels it ("... canceled", for the rest of
+# that fork) only once held this long (2026-12-08, on request). carrot cancelled
+# on a single frame of steeringPressed: of 6 fork cancels (2026-11-22..12-07)
+# two were 0.1-0.2 s touches (11-27--23-42-50 641 s at 149 m, 12-07--09-03-23
+# 480 s at 152 m); the deliberate ones were held 0.7-1.2 s.
+FORK_CANCEL_PRESS_S = 0.5
+
+
 class AutoTurnControl:
   def __init__(self):
     # GuidePoint (carrot_serv.py __init__ defaults)
@@ -210,6 +218,8 @@ class AutoTurnControl:
 
     self.atc_paused = False
     self.atc_activate_count = 0
+    self.now = 0.
+    self.cancel_press_t0 = None   # when the push against the fork began (FORK_CANCEL_PRESS_S)
 
     # params
     self.autoTurnControl = DEFAULT_MODE
@@ -295,6 +305,7 @@ class AutoTurnControl:
   # ── per cycle ─────────────────────────────────────────────────────────────
   def update(self, now, v_ego, delta_dist, steering_pressed, steering_torque):
     """TBT part of CarrotServ.update_navi(). Returns the ATC speed cap [km/h] (NO_LIMIT_KPH = none)."""
+    self.now = now
     self.xDistToTurn = self.xDistToTurn - delta_dist
     self.xDistToTurnNext = self.xDistToTurnNext - delta_dist
 
@@ -409,12 +420,18 @@ class AutoTurnControl:
     if check_steer:
       if 0 <= x_dist_to_turn < atc_start_dist and atc_type in ["fork left", "fork right"]:
         if not self.atc_paused:
-          if steering_pressed and steering_torque < 0 and atc_type in ["fork left", "atc left"]:
-            self.atc_paused = True
-          elif steering_pressed and steering_torque > 0 and atc_type in ["fork right", "atc right"]:
+          against = steering_pressed and (
+            (steering_torque < 0 and atc_type in ["fork left", "atc left"]) or
+            (steering_torque > 0 and atc_type in ["fork right", "atc right"]))
+          if not against:
+            self.cancel_press_t0 = None
+          elif self.cancel_press_t0 is None:
+            self.cancel_press_t0 = self.now
+          elif self.now - self.cancel_press_t0 >= FORK_CANCEL_PRESS_S:
             self.atc_paused = True
       else:
         self.atc_paused = False
+        self.cancel_press_t0 = None
 
       if self.atc_paused:
         atc_type += " canceled"

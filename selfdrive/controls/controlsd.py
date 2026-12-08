@@ -1429,7 +1429,8 @@ class Controls:
                 armed=lc_armed and lc_dir == self.atc_lane_prompt,
                 hold_reason=int(lp.laneChangeHoldReason),
                 blindspot=bool(CS.leftBlindspot if left else CS.rightBlindspot),
-                pending=bool(lp.autoLaneChangePending))
+                pending=bool(lp.autoLaneChangePending),
+                fork_push=atc_type.startswith(("fork left", "fork right")) and not atc_type.endswith("prepare"))
             if not PROMPT_STATE.get("line2"):
                 PROMPT_STATE["line2"] = line2
             elif line2 != PROMPT_STATE["line2"]:
