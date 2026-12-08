@@ -450,6 +450,7 @@ class DesireHelper:
     self.fork_cancel_off = False     # the fork-side blinker went off after a fork cancel
     self.auto_start_pending = False  # waiting change will still start by itself (_auto_start_pending)
     self.hold_reason = HOLD_NONE     # why that waiting change cannot start now (_hold_reason)
+    self.turn_auto_ready = False     # an ATC turn on the blinker's side will start by itself (UI)
     self.atc_blinker = BLINKER_NONE  # side ATC asks for this frame (UI / log)
     # turn latch (see TURN_DONE_*)
     self.turn_latched = TURN_NONE
@@ -526,6 +527,13 @@ class DesireHelper:
     self._apply_turn_latch(carstate, active, driver_st)
     self.auto_start_pending = self._auto_start_pending(carstate, use_atc, driver_st)
     self.hold_reason = self._hold_reason(carstate, use_atc, driver_st)
+    # The driver's blinker on an ATC turn's side (any stage) and nothing stops
+    # the car starting that turn at turn_start_m(v): the UI's 회전 자동 시작.
+    turn_side = (BLINKER_LEFT if atc_type.startswith(("turn left", "atc left")) else
+                 BLINKER_RIGHT if atc_type.startswith(("turn right", "atc right")) else BLINKER_NONE)
+    self.turn_auto_ready = (turn_side != BLINKER_NONE and driver_st == turn_side and
+                            self.atc_dist > 0. and self.enable_turn_desires and
+                            not self.turn_cancel_lock)
 
     if self.sides_valid:
       # carrot commits every frame: lane_change_available_released is an edge.

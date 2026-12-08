@@ -1182,6 +1182,11 @@ struct LateralPlan @0xe1e9318e2ae8b51e {
   # room seen on that side (or a wall right beyond our line). The UI shows red
   # 옆 차 대기 / 공간 없음 (2026-12-02).
   laneChangeHoldReason @56 :UInt8;
+  # The driver's blinker is on an ATC turn instruction's side and the car will
+  # start that turn by itself at the turn start point (desire_helper.py
+  # turn_auto_ready): not cancelled by the driver, turn desires on. The UI
+  # shows 회전 자동 시작, or 직접 회전 when unset (2026-12-08, on request).
+  turnAutoReady @57 :Bool;
 
   enum Desire {
     none @0;

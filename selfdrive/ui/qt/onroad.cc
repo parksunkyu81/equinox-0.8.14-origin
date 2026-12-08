@@ -70,8 +70,8 @@ QRect cachedTextRect(QHash<QString, QRect> &rects, const QString &text, Measure 
 
 // Blinker stage colours, shared by the screen border and the blinker label:
 // 0 sky blue = the car will not move over by itself (핸들 밀기 / 직접 변경 /
-// 직접 회전 / N km/h+), 1 orange = 회전 대기 (the turn will start on its
-// own) and hazards, 2 orange = moving over or turning now, told apart by a
+// 직접 회전 / N km/h+), 1 orange = 회전 자동 시작 (the turn will start on
+// its own; 회전 대기 until 2026-12-08) and hazards, 2 orange = moving over or turning now, told apart by a
 // faster blink, 3 red = the change cannot start now: 옆 차 대기 (a car in the
 // blind zone on that side) or 공간 없음 (no lane or room seen there), 4 green
 // = 자동 대기, it will move over by itself (green and red split out of orange
@@ -3462,12 +3462,19 @@ void NvgWindow::drawTurnSignals(QPainter &p) {
   // in the stage colour, the text in that colour too, centred where the old
   // label was -- the bare 40 px text was hard to catch at a glance.
   if (!label.isEmpty()) {
+    constexpr qreal PAD_X = 40, PAD_Y = 22;
     configFont(p, "Open Sans", 80, "Bold");
+    // A long label (회전 자동 시작) gets a smaller font rather than a box that
+    // reaches the tile group on the left (x <= 632 on the 1880 px HUD).
+    const qreal max_w = width() - 2. * 650;
+    const qreal tw80 = QFontMetricsF(p.font()).horizontalAdvance(label);
+    if (tw80 + 2 * PAD_X > max_w && tw80 > 0) {
+      configFont(p, "Open Sans", std::max(40, int(80 * (max_w - 2 * PAD_X) / tw80)), "Bold");
+    }
     const QFontMetricsF fm(p.font());
     const qreal ink = fm.tightBoundingRect("차선변경").height();
     const qreal tw = fm.horizontalAdvance(label);
     const qreal mid_y = cy - TURN_ARROW_H - 30 - 30;   // the old label's centre
-    constexpr qreal PAD_X = 40, PAD_Y = 22;
     const QRectF box(width() / 2. - tw / 2 - PAD_X, mid_y - ink / 2 - PAD_Y, tw + 2 * PAD_X, ink + 2 * PAD_Y);
     p.setPen(QPen(color, 5));
     p.setBrush(QColor(0, 0, 0, 190));
@@ -3551,9 +3558,20 @@ static int laneChangeStage(const SubMaster &sm, QString *label) {
     if (turn_slow) {
       stage = 3;   // red, as described above; it read sky blue until 2026-12-05
       text = "직접 회전";
+    } else if (turning) {
+      stage = 2;
+      text = "회전 중";
+    } else if (lp.getTurnAutoReady()) {
+      // 2026-12-08, on request: say that the car starts the turn by itself at
+      // the turn start point (desire_helper.py turn_start_m); 회전 대기 left
+      // that unclear.
+      stage = 1;
+      text = "회전 자동 시작";
     } else {
-      stage = turning ? 2 : 1;
-      text = turning ? "회전 중" : "회전 대기";
+      // The driver cancelled this turn, or turn desires are off: the car will
+      // not turn by itself here.
+      stage = 3;
+      text = "직접 회전";
     }
   } else if (armed && (lp.getLaneChangeHoldReason() == 1 ||
                        (lp.getLaneChangeDirection() == cereal::LateralPlan::LaneChangeDirection::LEFT
