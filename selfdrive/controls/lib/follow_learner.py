@@ -13,7 +13,9 @@
      close (within 10% of the floor gap) -- a wider gap did not cut brake
      presses and invited cut-ins; a gas press while following a lead that
      is not closing, with the gap already past the floor, means it was too
-     far or too slow -> s and k down.
+     far or too slow -> s and k down. A gas press within GAS_AFTER_BRAKE_S of
+     the driver's own brake release is not counted: it is the foot moving
+     from one pedal to the other, not a verdict on the gap.
    Brake presses are only counted against a lead that is still moving
    (> 15 km/h) above 30 km/h, that has been tracked for 2 s (not a cut-in), out
    of corners and lane changes. Stopping for a light or a queue needs the brake
@@ -67,6 +69,11 @@ S_BRAKE_STEP = 0.02
 K_GAS_STEP = 0.03
 BRAKE_WIDEN_GAP_FACTOR = 1.1   # a brake widens the gap only within 10% of the floor gap
 S_GAS_STEP = 0.03
+# On the 12-01..12-08 drives 48 of 87 gas episodes while following at 30-50 km/h
+# came 0.28/0.46/0.97 s (P25/50/75) after a brake release -- faster than the
+# pedal can answer (~0.35 s). Counting them as "gap too wide" pinned gap_scale
+# at SCALE_MIN.
+GAS_AFTER_BRAKE_S = 1.5
 
 SAVE_INTERVAL_S = 60.0
 LOG_INTERVAL_S = 300.0
@@ -97,6 +104,7 @@ class FollowLearner:
     self._last_closing_t = -1e9
     self._prev_gas = False
     self._prev_brake = False
+    self._last_brake_t = -1e9
     self._last_feedback_t = -1e9
     self.follow_m = 0.0
     self.follow_brakes = 0
@@ -210,6 +218,7 @@ class FollowLearner:
       floor_gap = MPC_STOP_DISTANCE + v_ego * floor_tr(v_ego)
       if (not jam and seasoned and calm and v_ego * 3.6 >= GAS_MIN_KPH and lead_vrel > CLOSING_VREL_MS and
           lead_dist > floor_gap * 1.1 and op_accel < GAS_OP_ACCEL_MAX and
+          now - self._last_brake_t > GAS_AFTER_BRAKE_S and
           now - self._last_feedback_t >= FEEDBACK_COOLDOWN_S):
         self._last_feedback_t = now
         self.gap_scale = max(SCALE_MIN, self.gap_scale - S_GAS_STEP)
@@ -217,6 +226,8 @@ class FollowLearner:
         self.gas_counted += 1
         self._dirty = True
 
+    if brake:
+      self._last_brake_t = now
     self._prev_gas = gas
     self._prev_brake = brake
     self._maybe_persist(now)
