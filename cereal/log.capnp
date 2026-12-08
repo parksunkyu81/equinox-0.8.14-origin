@@ -2110,6 +2110,10 @@ struct RoadLimitSpeed {
     routeMapVersion @30 :UInt32;
     routeMapLength @31 :Float32;
     routeMapProgress @32 :Float32;
+    # xTurnInfo of the instruction whose slowdown sets atcTargetSpeed (the
+    # current one, the next one, or the turn just passed while its cap is held):
+    # controlsd speaks the matching 감속 line once when the slowdown starts.
+    atcTargetTurnInfo @33 :Int16;
 
     struct RestArea {
       image @0 :Text;

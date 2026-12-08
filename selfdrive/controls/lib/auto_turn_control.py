@@ -240,6 +240,7 @@ class AutoTurnControl:
 
     # intersection-turn hold past the turn point
     self.turn_armed = 0              # xTurnInfo of the armed turn (1 / 2), 0 = none
+    self.turn_hold_info = 0          # xTurnInfo of the turn whose cap is held past the point
     self.turn_last_dist = 0.
     self.turn_hold_m = 0.
 
@@ -364,6 +365,7 @@ class AutoTurnControl:
       reached = (not same or self.xDistToTurn <= 0. or
                  self.xDistToTurn > self.turn_last_dist + 5.)
       if reached:
+        self.turn_hold_info = self.turn_armed
         self.turn_armed = 0
         self.turn_hold_m = TURN_HOLD_M + max(0., self.turn_last_dist)
         if same and self.xDistToTurn <= 0.:
@@ -443,6 +445,14 @@ class AutoTurnControl:
       atc_desired = min(atc_desired, calculate_current_speed(x_dist_to_turn - atc_dist, atc_speed, safe_sec, decel))
 
     return atc_desired, atc_type, atc_speed, atc_dist
+
+  def target_turn_info(self):
+    """xTurnInfo of whichever instruction sets the cap (as speed_target picks it)."""
+    if self.turn_hold_m > 0.:
+      return int(self.turn_hold_info)
+    if self.atc_desired_next < self.atc_desired:
+      return int(self.xTurnInfoNext)
+    return int(self.xTurnInfo)
 
   def speed_target(self):
     """(target speed at the point [km/h], metres to that point) of whichever turn sets the cap."""

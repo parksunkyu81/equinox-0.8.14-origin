@@ -16,7 +16,7 @@ from selfdrive.boardd.boardd import can_list_to_can_capnp
 from selfdrive.car.car_helpers import get_car, get_startup_event, get_one_can
 from selfdrive.controls.lib.lane_planner import CAMERA_OFFSET
 from selfdrive.controls.lib.atc_desire import ATC_LEFT_TYPES, ATC_RIGHT_TYPES, AtcLaneGuide, \
-  BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT, TURN_STATE, SLOWDOWN_STATE, PROMPT_STATE, PROMPT_TURN, \
+  BLINKER_NONE, BLINKER_LEFT, BLINKER_RIGHT, TURN_STATE, SLOWDOWN_STATE, SLOW_VOICE_STATE, PROMPT_STATE, PROMPT_TURN, \
   prompt_line2, prompt_action, PROMPT_END, PROMPT_HIDE
 from selfdrive.controls.lib.drive_helpers import update_v_cruise, initialize_v_cruise
 from selfdrive.controls.lib.drive_helpers import get_lag_adjusted_curvature
@@ -211,6 +211,18 @@ CURVE_SLOWDOWN_RELEASE_KPH = CURVE_SLOWDOWN_MIN_SPEED_KPH - 1.0
 # 'ATC 회전 목표 속도 감속중' shows only while the ATC cap is within this much
 # (cluster units) above the car's speed, i.e. actually holding it down.
 ATC_SLOWDOWN_BIND_CLU = 2.0
+# Spoken "... 감속" (2026-12-08, on request): once per instruction, as the ATC
+# cap starts holding the car above the target (the same bind test as above).
+# Not when the target point is already this close: for a turn that is ~65 m
+# out, where the spoken turn prompt (55 m) would come right on top of it.
+ATC_SLOW_VOICE_MIN_DIST_M = 40.
+# The same xTurnInfo again with the target point this much further away is a
+# new instruction (the countdown only goes down on one instruction).
+ATC_SLOW_VOICE_NEW_M = 30.
+# A target under this is the U-turn / arrival 1 km/h, which road_speed_limiter
+# holds at ATC_FLOOR_KPH (20).
+ATC_SLOW_VOICE_FLOOR_KPH = 20.
+ATC_SLOW_VOICE_LOW_TARGET_KPH = 15.
 LDW_MIN_SPEED = 31 * CV.MPH_TO_MS
 LANE_DEPARTURE_THRESHOLD = 0.1
 
@@ -447,6 +459,10 @@ class Controls:
         self.speed_bump_released = False
         self.atc_low_active = False
         self.atc_turn_slowdown_kph = 0
+        # ATC slowing the car this frame: (xTurnInfo, target km/h, m to the target point)
+        self.atc_slow = None
+        self.atc_voice_info = 0          # instruction the "... 감속" line was last spoken for
+        self.atc_voice_dist = 0.
         self.curve_speed_ms = 0.
         self.curve_speed_limiter = CurveSpeedLimiter()
         # Speed the current curve was entered at, or None between curves.
@@ -836,6 +852,7 @@ class Controls:
         self.speed_bump_active = False
         self.atc_low_active = False
         self.atc_turn_slowdown_kph = 0
+        self.atc_slow = None
         self.curve_speed_ms = 0.
         self._curve_entry_speed_ms = None
         self.curve_speed_limiter.reset()
@@ -1161,13 +1178,18 @@ class Controls:
         # 3-4 km out, cap 130 km/h, the line stayed up at 80 km/h right after
         # every speed bump, whose own limit had only been hiding it).
         self.atc_turn_slowdown_kph = 0
+        self.atc_slow = None
         rls_now = road_speed_limiter.roadLimitSpeed
         if (getattr(road_speed_limiter, 'atc_applied', False) and rls_now is not None and
-                int(rls_now.xTurnInfo) in (1, 2) and
                 0 < apply_limit_speed < v_ego_clu + ATC_SLOWDOWN_BIND_CLU):
-            turn_target_kph = float(rls_now.atcTargetSpeed)
-            if turn_target_kph > 0. and vEgo * CV.MS_TO_KPH > turn_target_kph + 1.:
-                self.atc_turn_slowdown_kph = int(round(turn_target_kph))
+            target_kph = float(rls_now.atcTargetSpeed)
+            if 0. < target_kph < ATC_SLOW_VOICE_LOW_TARGET_KPH:
+                target_kph = ATC_SLOW_VOICE_FLOOR_KPH
+            if target_kph > 0. and vEgo * CV.MS_TO_KPH > target_kph + 1.:
+                if int(rls_now.xTurnInfo) in (1, 2):
+                    self.atc_turn_slowdown_kph = int(round(float(rls_now.atcTargetSpeed)))
+                self.atc_slow = (int(getattr(rls_now, 'atcTargetTurnInfo', 0) or 0),
+                                 int(round(target_kph)), float(rls_now.atcTargetDist))
 
         # print("apply_limit_speed : ", apply_limit_speed)
         # print("road_limit_speed : ", road_limit_speed)
@@ -1443,6 +1465,15 @@ class Controls:
         if self.atc_turn_slowdown_kph > 0 and self.enabled:
             SLOWDOWN_STATE["kph"] = self.atc_turn_slowdown_kph
             self.events.add(EventName.atcTurnSlowdown)
+        # "... 감속", once per instruction as the slowdown starts.
+        if self.atc_slow is not None and self.enabled and self.atc_slow[0] > 0:
+            info, kph, dist = self.atc_slow
+            new_instr = info != self.atc_voice_info or dist > self.atc_voice_dist + ATC_SLOW_VOICE_NEW_M
+            if new_instr and dist >= ATC_SLOW_VOICE_MIN_DIST_M:
+                SLOW_VOICE_STATE.update(info=info, kph=kph)
+                self.events.add(EventName.atcSlowdownVoice)
+            self.atc_voice_info = info
+            self.atc_voice_dist = dist
 
         # Traffic light guess for the HUD, once per model frame. Display and the
         # green-light chime only; it never acts on the car.

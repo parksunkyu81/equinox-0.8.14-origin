@@ -28,6 +28,14 @@ const std::tuple<AudibleAlert, QString, int> sound_list[] = {
   // "좌회전 깜빡이 변경 / 우회전 깜빡이 변경": the ATC turn prompt (atc_desire.AtcLaneGuide).
   {AudibleAlert::ATC_TURN_LEFT, "atc_turn_left_ko.wav", 0},
   {AudibleAlert::ATC_TURN_RIGHT, "atc_turn_right_ko.wav", 0},
+  // "... 감속": ATC starts slowing for that instruction (controlsd, once each).
+  {AudibleAlert::ATC_SLOW_LEFT, "atc_slow_left_ko.wav", 0},
+  {AudibleAlert::ATC_SLOW_RIGHT, "atc_slow_right_ko.wav", 0},
+  {AudibleAlert::ATC_SLOW_ROTARY, "atc_slow_rotary_ko.wav", 0},
+  {AudibleAlert::ATC_SLOW_FORK, "atc_slow_fork_ko.wav", 0},
+  {AudibleAlert::ATC_SLOW_TOLL, "atc_slow_toll_ko.wav", 0},
+  {AudibleAlert::ATC_SLOW_UTURN, "atc_slow_uturn_ko.wav", 0},
+  {AudibleAlert::ATC_SLOW_ARRIVE, "atc_slow_arrive_ko.wav", 0},
 };
 
 class Sound : public QObject {

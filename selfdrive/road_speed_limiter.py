@@ -843,6 +843,7 @@ class AtcRunner:
     target_kph, target_dist = atc.speed_target()
     msg.atcTargetSpeed = target_kph
     msg.atcTargetDist = target_dist
+    msg.atcTargetTurnInfo = atc.target_turn_info()
     msg.xTurnInfo = int(atc.xTurnInfo)
     msg.xDistToTurn = float(atc.xDistToTurn)
     navi = self.navi

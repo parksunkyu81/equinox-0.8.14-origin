@@ -342,6 +342,30 @@ def atc_turn_slowdown_alert(CP: car.CarParams, sm: messaging.SubMaster, metric: 
                Priority.LOW, VisualAlert.none, AudibleAlert.none, .1)
 
 
+# xTurnInfo -> (what the car slows for, its spoken line).
+ATC_SLOW_VOICE = {
+  1: ("좌회전", AudibleAlert.atcSlowLeft),
+  2: ("우회전", AudibleAlert.atcSlowRight),
+  3: ("갈림길", AudibleAlert.atcSlowFork),
+  4: ("갈림길", AudibleAlert.atcSlowFork),
+  5: ("회전교차로", AudibleAlert.atcSlowRotary),
+  6: ("톨게이트", AudibleAlert.atcSlowToll),
+  7: ("유턴", AudibleAlert.atcSlowUturn),
+  8: ("목적지 도착", AudibleAlert.atcSlowArrive),
+}
+
+
+def atc_slowdown_voice_alert(CP: car.CarParams, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
+  # Spoken once as ATC starts slowing for an instruction (2026-12-08, on
+  # request), in the turn voice's voice and level. MID for its 2 s so the line
+  # is not cut by the silent LOW slowdown box that follows.
+  from selfdrive.controls.lib.atc_desire import SLOW_VOICE_STATE
+  name, sound = ATC_SLOW_VOICE.get(int(SLOW_VOICE_STATE.get("info", 0)), ("", AudibleAlert.none))
+  return Alert(f"{name} 감속", "목표 속도 %d km/h" % SLOW_VOICE_STATE.get("kph", 0),
+               AlertStatus.normal, AlertSize.mid,
+               Priority.MID, VisualAlert.none, sound, 2.)
+
+
 def auto_lane_change_alert(CP: car.CarParams, sm: messaging.SubMaster, metric: bool, soft_disable_time: int) -> Alert:
   alc_timer = sm['lateralPlan'].autoLaneChangeTimer
   return Alert(
@@ -1141,6 +1165,10 @@ EVENTS: Dict[int, Dict[str, Union[Alert, AlertCallbackType]]] = {
 
   EventName.atcTurnSlowdown: {
     ET.WARNING: atc_turn_slowdown_alert,
+  },
+
+  EventName.atcSlowdownVoice: {
+    ET.WARNING: atc_slowdown_voice_alert,
   },
 
   # EventName.predictiveBrakeNeeded has no entry: nothing raises it any more.

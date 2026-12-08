@@ -151,6 +151,7 @@ struct CarEvent @0x9b1657f34caf3ad3 {
     # AutoTurnControl is slowing the car for an intersection turn, toward the
     # Community 회전 목표 속도 (controls/controlsd.py cal_max_speed).
     atcTurnSlowdown @124;
+    atcSlowdownVoice @125;
   }
 }
 
@@ -439,6 +440,16 @@ struct CarControl {
       laneLost @13;
       atcTurnLeft @14;
       atcTurnRight @15;
+      # Spoken once as ATC starts slowing the car for an instruction
+      # (2026-12-08): "좌회전 / 우회전 / 회전교차로 / 갈림길 / 톨게이트 / 유턴 /
+      # 목적지 도착 감속".
+      atcSlowLeft @16;
+      atcSlowRight @17;
+      atcSlowRotary @18;
+      atcSlowFork @19;
+      atcSlowToll @20;
+      atcSlowUturn @21;
+      atcSlowArrive @22;
     }
   }
 
