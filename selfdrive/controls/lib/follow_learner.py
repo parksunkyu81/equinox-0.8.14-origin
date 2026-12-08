@@ -7,7 +7,10 @@
 2. Two adjustments from the driver's corrections while following a lead:
    * lift_margin (k): multiplies the required deceleration before it is
      compared with coast capability. A brake press while closing on a moving
-     lead means the pedal came off too late -> k up (lift earlier).
+     lead means the pedal came off too late -> k up (lift earlier). Only when
+     lifting could have mattered: the pedal was still on within
+     LIFT_LATE_PEDAL_S, and coasting alone can no longer stop the closing
+     before the floor gap (otherwise no k would have made the car lift).
    * gap_scale (s): widens or narrows the gap band in follow_gap.py. The same
      brake press widens it a little, but only when the car really was running
      close (within 10% of the floor gap) -- a wider gap did not cut brake
@@ -74,6 +77,13 @@ S_GAS_STEP = 0.03
 # pedal can answer (~0.35 s). Counting them as "gap too wide" pinned gap_scale
 # at SCALE_MIN.
 GAS_AFTER_BRAKE_S = 1.5
+# Of the 179 brakes that raised k on the same drives, 142 (79%) came with
+# coasting alone enough to stop closing before the floor gap (13 m to spare,
+# closing 0.7 m/s): predictive coasting does not lift there at any k, so k
+# climbed to K_MAX and stayed. A brake raises k only when it needed more than
+# coasting and the pedal was still on in the LIFT_LATE_PEDAL_S before it.
+LIFT_LATE_PEDAL_S = 2.0
+LIFT_LATE_MIN_MARGIN_M = 0.5
 
 SAVE_INTERVAL_S = 60.0
 LOG_INTERVAL_S = 300.0
@@ -105,10 +115,12 @@ class FollowLearner:
     self._prev_gas = False
     self._prev_brake = False
     self._last_brake_t = -1e9
+    self._last_pedal_on_t = -1e9
     self._last_feedback_t = -1e9
     self.follow_m = 0.0
     self.follow_brakes = 0
     self.brakes_counted = 0
+    self.lift_late_counted = 0
     self.gas_counted = 0
     self.follow_m_jam = 0.0
     self.follow_brakes_jam = 0
@@ -179,6 +191,8 @@ class FollowLearner:
     jam = bool(jam)
     self._update_coast(dt, v_ego, float(a_ego), float(pedal_cmd), gas, brake, bool(long_active),
                        float(lat_accel))
+    if long_active and float(pedal_cmd) > COAST_PEDAL_ZERO:
+      self._last_pedal_on_t = now
 
     following = bool(long_active and lead_status and 0.0 < lead_dist < FOLLOW_MAX_DIST_M)
     self._lead_age = self._lead_age + dt if (lead_status and lead_dist > 0.0) else 0.0
@@ -203,7 +217,9 @@ class FollowLearner:
           now - self._last_closing_t <= CLOSING_MEMORY_S and
           now - self._last_feedback_t >= FEEDBACK_COOLDOWN_S):
         self._last_feedback_t = now
-        self.lift_margin = min(K_MAX, self.lift_margin + K_BRAKE_STEP)
+        if self._lift_was_late(now, v_ego, lead_dist, lead_vrel):
+          self.lift_margin = min(K_MAX, self.lift_margin + K_BRAKE_STEP)
+          self.lift_late_counted += 1
         # Widen the gap only for a brake that came from really running close.
         # Otherwise the answer is lifting earlier (lift_margin, above): in
         # flowing traffic on 11-16..18 brake presses ran at 33-52 per 10 min
@@ -231,6 +247,15 @@ class FollowLearner:
     self._prev_gas = gas
     self._prev_brake = brake
     self._maybe_persist(now)
+
+  def _lift_was_late(self, now, v_ego, lead_dist, lead_vrel):
+    """Could lifting earlier have saved this brake press?"""
+    if now - self._last_pedal_on_t > LIFT_LATE_PEDAL_S:
+      return False   # the pedal had long been off: lifting was not late
+    closing = max(0.0, -float(lead_vrel))
+    margin = float(lead_dist) - (MPC_STOP_DISTANCE + v_ego * floor_tr(v_ego))
+    need = closing ** 2 / (2.0 * max(margin, LIFT_LATE_MIN_MARGIN_M))
+    return need >= self.coast_decel(v_ego)
 
   # ---- output ----
   def brakes_per_10km(self):
@@ -268,7 +293,8 @@ class FollowLearner:
       'jam_km': round(self.follow_m_jam / 1000.0, 2),
       'jam_brakes_per_10km': self._per_10km(self.follow_brakes_jam, self.follow_m_jam),
       'jam_skipped': self.jam_skipped,
-      'brakes_counted': self.brakes_counted, 'gas_counted': self.gas_counted,
+      'brakes_counted': self.brakes_counted, 'lift_late_counted': self.lift_late_counted,
+      'gas_counted': self.gas_counted,
       'gap_scale': round(self.gap_scale, 3), 'lift_margin': round(self.lift_margin, 3),
       'coast_kph_decel_n': [[b, round(m, 2), n] for b, (m, n) in zip(COAST_BINS_KPH, self.coast) if n],
     }, separators=(',', ':'))
