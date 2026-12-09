@@ -182,6 +182,16 @@ bool CameraBuf::acquire() {
   return true;
 }
 
+bool CameraBuf::acquire_metadata() {
+  if (!safe_queue.try_pop(cur_buf_idx, 50)) return false;
+  if (camera_bufs_metadata[cur_buf_idx].frame_id == -1) {
+    release();
+    return false;
+  }
+  cur_frame_data = camera_bufs_metadata[cur_buf_idx];
+  return true;
+}
+
 void CameraBuf::release() {
   if (release_callback) {
     release_callback((void*)camera_state, cur_buf_idx);
@@ -357,8 +367,34 @@ void *processing_thread(MultiCameraState *cameras, CameraState *cs, process_thre
   }
   util::set_thread_name(thread_name);
 
+  // EON driver camera: nothing uses its pictures on this car (dmonitoringmodeld
+  // is off, dcamera.hevc needs RecordFront), yet every frame was debayered and
+  // converted to YUV on the GPU that modeld runs on, then sent over VisionIPC,
+  // and its auto-exposure read the picture (~1% of a core in the DriverCamera
+  // thread, 2026-12-05..08). Now only driverCameraState goes out, which
+  // controlsd checks for liveness. The settings driver view or RecordFront
+  // brings the full path back within a second.
+  const bool eon_driver = Hardware::EON() && cs == &cameras->driver_cam;
+  bool driver_frames_wanted = true;
+
   uint32_t cnt = 0;
   while (!do_exit) {
+    if (eon_driver && cnt % 20 == 0) {
+      Params params;
+      driver_frames_wanted = params.getBool("IsDriverViewEnabled") || params.getBool("RecordFront");
+    }
+    if (eon_driver && !driver_frames_wanted) {
+      if (!cs->buf.acquire_metadata()) continue;
+      MessageBuilder msg;
+      auto framed = msg.initEvent().initDriverCameraState();
+      framed.setFrameType(cereal::FrameData::FrameType::FRONT);
+      fill_frame_data(framed, cs->buf.cur_frame_data);
+      cameras->pm->send("driverCameraState", msg);
+      cs->buf.release();
+      ++cnt;
+      continue;
+    }
+
     if (!cs->buf.acquire()) continue;
 
     callback(cameras, cs, cnt);

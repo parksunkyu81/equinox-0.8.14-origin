@@ -119,6 +119,9 @@ public:
   ~CameraBuf();
   void init(cl_device_id device_id, cl_context context, CameraState *s, VisionIpcServer * v, int frame_cnt, VisionStreamType rgb_type, VisionStreamType yuv_type, release_cb release_callback=nullptr);
   bool acquire();
+  // Takes the next frame's metadata only: no debayer, no YUV, nothing sent over
+  // VisionIPC. The buffer still has to be release()d.
+  bool acquire_metadata();
   void release();
   void queue(size_t buf_idx);
 };
