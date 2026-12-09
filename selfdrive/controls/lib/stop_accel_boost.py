@@ -157,6 +157,19 @@ LAUNCH_GO_OPEN_M = 1.5
 LAUNCH_GO_MIN_GAP_M = 3.5    # 5.0 on 11-19
 LAUNCH_GAP_TAU_S = 0.30      # low-pass on the vision gap for GO
 LAUNCH_GO_HOLD_S = 0.30      # the opening must hold this long
+# A vision gap that steps by more than this between two readings while the car
+# is stopped is the model re-reading the target, not the lead moving: a lead
+# pulling away from standstill opens ~0.1 m a model frame. Such a step starts
+# the stop's GO reference afresh from the new reading.
+# 2026-12-08--09-21-15 seg 1 (night, a stopped car 8 m ahead): every ~8 s the
+# read gap slid from ~8.5 m to 5.9-6.6 m and then stepped to 11.7-12.8 m in one
+# frame before settling back at ~8.3 m. The minimum (5.9 m) became the stop gap,
+# so the settled 8.3 m read as a 2.4 m opening; the stopped car read 0.5 m/s,
+# the plan 0.3, the prob 0.93: GO passed. Four pedal pulses in 17 s, then the
+# driver turned 자동 출발 off.
+# Replay of 1685 segments (11-26..12-08, 526 stops with a GO): those three GOs
+# -> 0; of 495 good launches none is lost and 6 start later, by 0.88 s at most.
+LAUNCH_GAP_JUMP_M = 2.0
 # EARLY GO (2026-11-26, on request: "the lead is far ahead before the car
 # starts, halve it"). The 11-25/26 drives: the lead moved, GO came 1.9 s later
 # (median), and the pedal plus the auto-hold release took another 0.8 s, so the
@@ -514,6 +527,7 @@ class StopAccelBoostLatch:
     self.guard = 0.0
     self.stop_gap = 0.0
     self.gap_filtered = 0.0
+    self.gap_last_raw = 0.0
     self.go_elapsed = 0.0
     self.go_early_elapsed = 0.0
     self.model_go_elapsed = 0.0
@@ -664,6 +678,12 @@ class StopAccelBoostLatch:
     # day on 11-20 -- the driver gave up and pressed the gas every time.
     # Now both sides use the gap low-passed over LAUNCH_GAP_TAU_S, and the
     # reference is its minimum over this stop: the lead can only move away.
+    # LAUNCH_GAP_JUMP_M: a stopped-car re-read starts the reference afresh.
+    if (lead_valid and v_ego < STOP_ACCEL_BOOST_MIN_SPEED_MS and self.gap_last_raw > 0.0 and
+        abs(lead_distance - self.gap_last_raw) > LAUNCH_GAP_JUMP_M):
+      self.gap_filtered = 0.0
+      self.stop_gap = 0.0
+    self.gap_last_raw = lead_distance if lead_valid else 0.0
     if lead_valid:
       if self.gap_filtered <= 0.0:
         self.gap_filtered = lead_distance
