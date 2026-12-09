@@ -108,11 +108,13 @@ def delete_segment(name):
   """Delete one segment directory. Returns True if it is now gone."""
   path = os.path.join(ROOT, name)
   try:
-    if any(fname.endswith(".lock") for fname in os.listdir(path)):
-      # Still being written. It cannot be older than the window in practice,
-      # but the check costs nothing and the consequence of being wrong is a
-      # half-deleted active segment.
-      return False
+    # No .lock check here. Only expired segments come here: older than the
+    # window and never part of the newest route, so nothing is writing them,
+    # and a .lock in one is left over from a power cut mid-write. The check
+    # used to skip those, and with 8 of them at the head of the list
+    # (2026-09-02..11-18) every pass retried the same 8 and deleted nothing:
+    # 548 segments of 12-01..12-05 stayed put and /data reached 89%
+    # (2026-12-09).
     shutil.rmtree(path)
     return True
   except OSError:
@@ -127,10 +129,13 @@ def delete_expired(now=None):
   if not expired:
     return 0
 
+  # One that cannot be deleted is passed over, not retried in place of the rest.
   deleted = 0
-  for name in expired[:MAX_DELETES_PER_PASS]:
+  for name in expired:
     if delete_segment(name):
       deleted += 1
+      if deleted >= MAX_DELETES_PER_PASS:
+        break
   if deleted:
     cloudlog.info(f"deleter: removed {deleted} segment(s) older than "
                   f"{PRESERVE_DAYS} days, {len(expired) - deleted} still queued")
