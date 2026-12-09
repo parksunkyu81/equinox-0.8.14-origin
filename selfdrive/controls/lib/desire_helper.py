@@ -757,6 +757,20 @@ class DesireHelper:
       return self.atc_dist <= ATC_TURN_NO_LANE_CHANGE_M
     return False
 
+  def _turn_side_push_zone(self):
+    """Held only by ATC_TURN_SIDE_NO_LANE_CHANGE_M: a change toward an ATC turn,
+    further out than ATC_TURN_NO_LANE_CHANGE_M. There the car starts nothing by
+    itself, but the driver's push toward the blinker starts the change.
+    2026-12-09, on request: on 2026-12-08--09-21-15 (41 s 173 m, 49 s 112 m,
+    220 s 446 m, 430 s 100 m) the driver signalled into the turn lane and pushed
+    for 3-4 s while lane keeping pushed back (steer output up to 0.99 against
+    them). A push inside ATC_TURN_NO_LANE_CHANGE_M still starts nothing."""
+    if not (self.atc_dist > ATC_TURN_NO_LANE_CHANGE_M and self.atc_type.startswith(ATC_TURN_TYPES)):
+      return False
+    turn_dir = (LaneChangeDirection.left if self.atc_type.startswith(("turn left", "atc left")) else
+                LaneChangeDirection.right)
+    return self.lane_change_direction == turn_dir and self.atc_dist <= ATC_TURN_SIDE_NO_LANE_CHANGE_M
+
   def _low_speed_room(self, carstate):
     """Under LANE_CHANGE_LOW_SPEED: a lane or a road edge a lane away on the change side."""
     if carstate.vEgo >= self.lane_change_low_speed:
@@ -775,12 +789,15 @@ class DesireHelper:
       self.lane_change_state = LaneChangeState.off
       self.lane_change_direction = LaneChangeDirection.none
     else:
-      torque_applied = carstate.steeringPressed and \
-                       ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
-                        (carstate.steeringTorque < 0 and self.lane_change_direction == LaneChangeDirection.right)) or \
+      pushed = carstate.steeringPressed and \
+               ((carstate.steeringTorque > 0 and self.lane_change_direction == LaneChangeDirection.left) or
+                (carstate.steeringTorque < 0 and self.lane_change_direction == LaneChangeDirection.right))
+      torque_applied = pushed or \
                         self.auto_lane_change_enabled and not low_speed and \
                        (AUTO_LCA_START_TIME+0.25) > self.auto_lane_change_timer > AUTO_LCA_START_TIME
       torque_applied = torque_applied and self._low_speed_room(carstate)
+      # Only the driver's push gets through the turn-side block (_turn_side_push_zone).
+      point_block = self._near_point_no_lane_change() and not (pushed and self._turn_side_push_zone())
 
       # A wall on that side waits like a car in the blind zone does.
       blindspot_detected = (self._blindspot_held(self.lane_change_direction) or
@@ -809,7 +826,7 @@ class DesireHelper:
           # count restarts, so it runs again AUTO_LCA_START_TIME after the zone
           # has been clear for BSM_HOLD_S.
           self.auto_lane_change_timer = 0.0
-        elif torque_applied and not self._near_point_no_lane_change():
+        elif torque_applied and not point_block:
           self.lane_change_state = LaneChangeState.laneChangeStarting
 
       # LaneChangeState.laneChangeStarting
@@ -1306,6 +1323,13 @@ class DesireHelper:
               # At a fork the driver's push toward the fork's side is the go-ahead
               # even without room, and inside the fork block (ATC_FORK_PUSH_S).
               if (fork_push_ok and self.atc_dist > 0. and
+                  self.fork_push_t >= ATC_FORK_PUSH_S and not self.atc_tap_used and
+                  v_ego >= ATC_TAP_SPEED_MIN and not side.side_object_detected and not bsd_active):
+                can_start = True
+              # The turn-side block stops the car's own start, not the driver's:
+              # a push toward the turn, outside ATC_TURN_NO_LANE_CHANGE_M, starts it
+              # (_turn_side_push_zone).
+              if (self._turn_side_push_zone() and
                   self.fork_push_t >= ATC_FORK_PUSH_S and not self.atc_tap_used and
                   v_ego >= ATC_TAP_SPEED_MIN and not side.side_object_detected and not bsd_active):
                 can_start = True

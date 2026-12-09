@@ -1513,8 +1513,11 @@ class Controls:
                 pass  # 2026-11-22, on request: no autoLaneChange countdown alert
             elif direction == LaneChangeDirection.left:
                 self.events.add(EventName.preLaneChangeLeft)
-            else:
+            elif direction == LaneChangeDirection.right:
                 self.events.add(EventName.preLaneChangeRight)
+            # direction none: the planner waits under an ATC instruction with no
+            # blinker yet. It read "우측 차선으로" there, even before left turns
+            # (2026-12-08--09-21-15: 14 of 18 with no right blinker on).
         elif lc_state in (LaneChangeState.laneChangeStarting, LaneChangeState.laneChangeFinishing):
             self.events.add(EventName.laneChange)
 
