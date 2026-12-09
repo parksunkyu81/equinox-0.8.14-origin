@@ -230,6 +230,7 @@ class LongitudinalMpc:
   def reset(self):
     self.solver.reset()
     self._zl_set = None  # the solver's Zl is unknown after a reset
+    self._w_set = None   # and so is its W
     self.v_solution = np.zeros(N+1)
     self.a_solution = np.zeros(N+1)
     self.prev_a = np.array(self.a_solution)
@@ -261,17 +262,22 @@ class LongitudinalMpc:
       self.set_weights_for_lead_policy(prev_accel_constraint)"""
 
   def set_cost_weights(self, cost_weights, constraint_cost_weights, cost_multipliers):
-    W = np.asfortranarray(np.diag(cost_weights))
-    a_change_tf = cost_weights[4] * cost_multipliers[0]
+    # The N+1 W matrices depend only on these numbers; skip resending them
+    # when they repeat (13 cost_set calls, ~0.2 ms a frame on the EON).
+    w_key = tuple(float(x) for x in cost_weights) + (float(cost_multipliers[0]),)
+    if w_key != getattr(self, '_w_set', None):
+      W = np.asfortranarray(np.diag(cost_weights))
+      a_change_tf = cost_weights[4] * cost_multipliers[0]
 
-    for i in range(N):
-      # TODO don't hardcode A_CHANGE_COST idx
-      # reduce the cost on (a-a_prev) later in the horizon.
-      W[4,4] = a_change_tf * A_CHANGE_RAMP[i]
-      self.solver.cost_set(i, 'W', W)
-    # Setting the slice without the copy make the array not contiguous,
-    # causing issues with the C interface.
-    self.solver.cost_set(N, 'W', np.copy(W[:COST_E_DIM, :COST_E_DIM]))
+      for i in range(N):
+        # TODO don't hardcode A_CHANGE_COST idx
+        # reduce the cost on (a-a_prev) later in the horizon.
+        W[4,4] = a_change_tf * A_CHANGE_RAMP[i]
+        self.solver.cost_set(i, 'W', W)
+      # Setting the slice without the copy make the array not contiguous,
+      # causing issues with the C interface.
+      self.solver.cost_set(N, 'W', np.copy(W[:COST_E_DIM, :COST_E_DIM]))
+      self._w_set = w_key
 
     # Set L2 slack cost on lower bound constraints. Only the danger-zone term
     # moves (with the follow distance), so skip the N calls when it has not.
@@ -306,6 +312,7 @@ class LongitudinalMpc:
     for i in range(N):
       self.solver.cost_set(i, 'Zl', Zl)
     self._zl_set = None
+    self._w_set = None
 
   def set_weights_for_xva_policy(self):
     W = np.asfortranarray(np.diag([0., 10., 1., 10., 0.0, 1.]))    # W = np.asfortranarray(np.diag([0., 0.2, 0.25, 1., 0.0, .1]))
@@ -320,6 +327,7 @@ class LongitudinalMpc:
     for i in range(N):
       self.solver.cost_set(i, 'Zl', Zl)
     self._zl_set = None
+    self._w_set = None
 
   def set_cur_state(self, v, a):
     v_prev = self.x0[1]
@@ -443,15 +451,13 @@ class LongitudinalMpc:
     self.run()
 
   def run(self):
-    for i in range(N+1):
-      self.solver.set(i, 'p', self.params[i])
+    # One call each for the whole horizon instead of per-stage calls.
+    self.solver.set_p_all(self.params)
     self.solver.constraints_set(0, "lbx", self.x0)
     self.solver.constraints_set(0, "ubx", self.x0)
     self.solution_status = self.solver.solve()
-    for i in range(N+1):
-      self.x_sol[i] = self.solver.get(i, 'x')
-    for i in range(N):
-      self.u_sol[i] = self.solver.get(i, 'u')
+    self.x_sol[:] = self.solver.get_all('x')
+    self.u_sol[:] = self.solver.get_all('u')
 
     self.v_solution = self.x_sol[:,1]
     self.a_solution = self.x_sol[:,2]

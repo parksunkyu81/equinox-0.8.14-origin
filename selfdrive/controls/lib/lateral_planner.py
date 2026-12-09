@@ -214,7 +214,7 @@ class LateralPlanner:
     trajectory = validated_model_trajectory(md, TRAJECTORY_SIZE)
     self.model_data_valid = trajectory is not None
     if trajectory is not None:
-      self.path_xyz, self.speed_forward, self.t_idxs, self.plan_yaw, self.plan_yaw_rate = trajectory
+      self.path_xyz, self.speed_forward, self.t_idxs, self.plan_yaw, self.plan_yaw_rate, model_vel = trajectory
       # (plan_curv and path_xyz_stds, three more model fields read off capnp
       # each frame, went: nothing read them. plan_curv_rate stays all zeros.)
     elif sec_since_boot() > self.last_cloudlog_t + 5.0:
@@ -223,17 +223,16 @@ class LateralPlanner:
 
     # controlsd's curve slowdown profile, once per model frame. Index 0 is a
     # placeholder that controlsd overwrites with its live measured curvature.
-    # Reading a capnp list costs ~40 us a field on the EON, so the five fields
+    # Reading a capnp list costs ~40 us a field on the EON, so the eight fields
     # validated_model_trajectory already converted are handed over as lists
-    # (the same float values); only velocity is still read off the message.
+    # (the same float values).
     try:
       self.curve_profile_band = model_curve_tuning_band(v_ego)
       if trajectory is not None:
-        vel = md.velocity
         path_cols = self.path_xyz.T
         self.curve_profile = build_v0813_model_curve_profile(
           self.t_idxs.tolist(), self.plan_yaw_rate.tolist(),
-          vel.x, vel.y, vel.z,
+          model_vel[0].tolist(), model_vel[1].tolist(), model_vel[2].tolist(),
           path_cols[0].tolist(), path_cols[1].tolist(), path_cols[2].tolist(),
           0.0, v_ego=v_ego)
       else:

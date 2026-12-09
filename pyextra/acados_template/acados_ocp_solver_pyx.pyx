@@ -548,6 +548,65 @@ cdef class AcadosOcpSolverCython:
                     self.nlp_solver, stage, field, <void *> value.data)
 
 
+    # Whole-horizon setters/getters. The per-stage set/get/cost_set above cost
+    # 7-12 us a call on the EON (string encode, field-list checks, a fresh
+    # array), and the planners made ~120 of them a model frame. These do the
+    # same C calls in one loop, with the same values.
+    def set_p_all(self, value_):
+        """Set 'p' at every stage 0..N: one row per stage, or a 1-D array for all."""
+        cdef double[:, ::1] value
+        cdef int i
+        arr = np.ascontiguousarray(value_, dtype=np.float64)
+        if arr.ndim == 1:
+            arr = np.ascontiguousarray(np.broadcast_to(arr, (self.N + 1, arr.shape[0])))
+        if arr.ndim != 2 or arr.shape[0] != self.N + 1:
+            raise Exception(f'AcadosOcpSolverCython.set_p_all(): need {self.N + 1} rows, got {arr.shape}')
+        value = arr
+        for i in range(self.N + 1):
+            assert acados_solver.acados_update_params(self.capsule, i, &value[i, 0], value.shape[1]) == 0
+
+    def cost_set_yref_all(self, value_):
+        """Set 'yref' at every stage 0..N from an (N+1, ny) array; stage N takes the leading ny_e."""
+        cdef double[:, ::1] value
+        cdef int i
+        cdef int dims[2]
+        field = 'yref'.encode('utf-8')
+        arr = np.ascontiguousarray(value_, dtype=np.float64)
+        if arr.ndim != 2 or arr.shape[0] != self.N + 1:
+            raise Exception(f'AcadosOcpSolverCython.cost_set_yref_all(): need {self.N + 1} rows, got {arr.shape}')
+        for i in (0, self.N):
+            acados_solver_common.ocp_nlp_cost_dims_get_from_attr(self.nlp_config, \
+                self.nlp_dims, self.nlp_out, i, field, &dims[0])
+            if (i < self.N and dims[0] != arr.shape[1]) or dims[0] > arr.shape[1]:
+                raise Exception(f'AcadosOcpSolverCython.cost_set_yref_all(): stage {i} needs {dims[0]}, got {arr.shape[1]}')
+        value = arr
+        for i in range(self.N + 1):
+            acados_solver_common.ocp_nlp_cost_model_set(self.nlp_config, \
+                self.nlp_dims, self.nlp_in, i, field, <void *> &value[i, 0])
+
+    def get_all(self, str field_):
+        """'x' at stages 0..N as an (N+1, nx) array, or 'u' at 0..N-1 as (N, nu)."""
+        cdef int i, dims
+        cdef int stages
+        if field_ == 'x':
+            stages = self.N + 1
+        elif field_ == 'u':
+            stages = self.N
+        else:
+            raise Exception(f'AcadosOcpSolverCython.get_all(): {field_} is not x or u')
+        field = field_.encode('utf-8')
+        dims = acados_solver_common.ocp_nlp_dims_get_from_attr(self.nlp_config,
+            self.nlp_dims, self.nlp_out, 0, field)
+        cdef cnp.ndarray[cnp.float64_t, ndim=2] out = np.zeros((stages, dims))
+        for i in range(stages):
+            if acados_solver_common.ocp_nlp_dims_get_from_attr(self.nlp_config,
+                    self.nlp_dims, self.nlp_out, i, field) != dims:
+                raise Exception(f'AcadosOcpSolverCython.get_all(): {field_} size differs at stage {i}')
+            acados_solver_common.ocp_nlp_out_get(self.nlp_config, \
+                self.nlp_dims, self.nlp_out, i, field, <void *> &out[i, 0])
+        return out
+
+
     def cost_set(self, int stage, str field_, value_):
         """
         Set numerical data in the cost module of the solver.

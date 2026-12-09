@@ -68,4 +68,6 @@ def validated_model_trajectory(md, trajectory_size):
   # linalg.norm(axis=1) of three columns is sqrt((x*x + y*y) + z*z), in this
   # order; written out it skips two column_stacks and the norm dispatch.
   speed_forward = np.sqrt(velocity_x * velocity_x + velocity_y * velocity_y + velocity_z * velocity_z)
-  return path_xyz, speed_forward, t_idxs, plan_yaw, plan_yaw_rate
+  # The velocity vectors go back too, so the curve profile need not read them
+  # off the message a second time (~40 us a field on the EON).
+  return path_xyz, speed_forward, t_idxs, plan_yaw, plan_yaw_rate, (velocity_x, velocity_y, velocity_z)

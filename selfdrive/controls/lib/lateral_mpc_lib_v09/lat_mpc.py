@@ -193,20 +193,16 @@ class LateralMpc():
     # rotation_radius = p_cp[1]
     self.yref[:, 1] = heading_pts * (v_ego + SPEED_OFFSET)
     self.yref[:, 2] = yaw_rate_pts * (v_ego + SPEED_OFFSET)
-    for i in range(N):
-      self.solver.cost_set(i, "yref", self.yref[i])
-      self.solver.set(i, "p", p_cp)
-    self.solver.set(N, "p", p_cp)
-    self.solver.cost_set(N, "yref", self.yref[N][:COST_E_DIM])
+    # One call each for the whole horizon instead of ~2N per-stage calls.
+    self.solver.cost_set_yref_all(self.yref)
+    self.solver.set_p_all(p_cp)
 
     t = sec_since_boot()
     self.solution_status = self.solver.solve()
     self.solve_time = sec_since_boot() - t
 
-    for i in range(N+1):
-      self.x_sol[i] = self.solver.get(i, 'x')
-    for i in range(N):
-      self.u_sol[i] = self.solver.get(i, 'u')
+    self.x_sol[:] = self.solver.get_all('x')
+    self.u_sol[:] = self.solver.get_all('u')
     self.cost = self.solver.get_cost()
 
 
