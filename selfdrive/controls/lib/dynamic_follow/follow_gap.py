@@ -6,12 +6,11 @@ it lets the car shed by coasting before the driver has to brake. There are no
 selectable profiles: the gap is an elastic band per speed.
 
 * floor_tr(v): the closest the car may run, from the brake-free analysis of a
-  lead slowing by 10 km/h over 3 s with the car coasting after 0.8 s. Below
-  20 km/h it is the driver's FollowGapLevel: SHT 0.8 s, MID 0.9 s (default),
-  LONG 1.0 s -- stops there need the brake whatever the gap, and a wider gap
-  only invites cut-ins. 30-70 km/h is raised to 1.0 s, where
-  the gap decides most brake presses. From 100 km/h the earlier speed floor
-  already had margin and is kept.
+  lead slowing by 10 km/h over 3 s with the car coasting after 0.8 s. The
+  driver's FollowGapLevel (Community menu, the onroad TR tile, or the
+  steering-wheel distance button) picks one of three tables over the whole
+  speed range; MID is the original floor. See LEVEL_FLOOR_TR_S for where the
+  SHT and LONG offsets come from.
 
 * The band runs from the floor to floor + width * scale. Inside it the gap is
   allowed to drift. When the lead pulls away the target leans to the middle of
@@ -39,16 +38,39 @@ from common.numpy_fast import clip, interp
 # gap_scale back from it. Lives here so neither side imports the other.
 FOLLOW_LEARN_PARAM = "CommaFollowLearn"
 
-FLOOR_BP_KPH = (0.0, 20.0, 30.0, 60.0, 70.0, 80.0, 100.0, 120.0, 140.0)
-FLOOR_TR_S = (0.9, 0.9, 1.0, 1.0, 1.0, 1.05, 1.1, 1.2, 1.3)   # MID
-
-# Driver's gap level (Community menu "TR", or a tap on the onroad TR tile).
-# It moves only the 0-20 km/h floor; from 30 km/h up all three are the same.
+# Driver's gap level (Community menu "TR", a tap on the onroad TR tile, or the
+# steering-wheel distance button). Each level is a floor over the whole speed
+# range; the elastic band (BAND_WIDTH_S * scale) sits on top of it unchanged.
 FOLLOW_GAP_LEVEL_PARAM = "FollowGapLevel"
 FOLLOW_GAP_LEVELS = ("sht", "mid", "long")
 DEFAULT_GAP_LEVEL = "mid"
-LOW_SPEED_FLOOR_S = {"sht": 0.8, "mid": 0.9, "long": 1.0}
-MIN_FOLLOW_TR = min(LOW_SPEED_FLOOR_S.values())
+
+# From the 12-08/12-09 rlogs (3.4 h, openpilot engaged 99% of the moving
+# time, vision lead): the gap the driver closed to with the gas (median 1.1-
+# 1.25 s equivalent TR at 15-60 km/h) and the gap at which the driver braked
+# on a closing lead (median 0.66 s at 15-30, 1.1-1.35 s from 30 km/h).
+# Engaged steady gaps run 0.4-0.7 s above the planned TR (the car lags the
+# plan), so a level moves the real gap by about its own offset.
+# * MID: the original floor, unchanged.
+# Scored against those presses with the band's middle (floor + width/2 at
+# the learned scale 1.07) as the planned gap:
+# * SHT: -0.1 s, except at 30 km/h. There, with the learned coast of 0.27-
+#   0.31 m/s^2, the brake-free analysis already asks 1.13 s; 0.95 keeps SHT
+#   within 0.05 s of MID. The share of gas presses that wanted a closer gap
+#   than planned drops from 54-65% (MID) to 31-46% at 15-60 km/h; the share
+#   of closing-lead brake presses the plan already backed off for drops 0-16
+#   points -- the price of the shorter gap.
+# * LONG: +0.15 s, and 1.25 s at 30-60 km/h so LONG clears that brake-free
+#   1.13 s with margin. It backs off for 0-45 points more of the closing-lead
+#   brake presses than MID, with 54-82% of gas presses then wanting closer.
+FLOOR_BP_KPH = (0.0, 20.0, 30.0, 45.0, 60.0, 70.0, 80.0, 100.0, 120.0, 140.0)
+LEVEL_FLOOR_TR_S = {
+  "sht":  (0.8, 0.8, 0.95, 0.9, 0.9, 0.9, 0.95, 1.0, 1.1, 1.2),
+  "mid":  (0.9, 0.9, 1.0, 1.0, 1.0, 1.0, 1.05, 1.1, 1.2, 1.3),
+  "long": (1.0, 1.05, 1.25, 1.25, 1.25, 1.2, 1.2, 1.25, 1.35, 1.45),
+}
+FLOOR_TR_S = LEVEL_FLOOR_TR_S["mid"]
+MIN_FOLLOW_TR = min(min(t) for t in LEVEL_FLOOR_TR_S.values())
 GAP_LEVEL_REFRESH_S = 1.0
 
 _level_cache = {"level": DEFAULT_GAP_LEVEL, "t": -1e9}
@@ -77,9 +99,44 @@ def current_gap_level():
   return _level_cache["level"]
 
 
+def next_gap_level(level):
+  """SHT -> MID -> LONG -> SHT, the order of the onroad TR tile."""
+  i = FOLLOW_GAP_LEVELS.index(parse_gap_level(level))
+  return FOLLOW_GAP_LEVELS[(i + 1) % len(FOLLOW_GAP_LEVELS)]
+
+
+# The steering-wheel distance button (the FCA gap button on a car without
+# ACC) steps the level like a tap on the TR tile, on release. A hold longer
+# than this is not a step: some clusters cycle their own setting on a hold.
+GAP_BUTTON_MAX_HOLD_S = 2.0
+
+
+class GapLevelButton:
+  def __init__(self, put_fn):
+    self.put_fn = put_fn
+    self.pressed_at = None
+
+  def update(self, edges, now):
+    """edges: pressed flags of this frame's distance-button events, in order.
+    Returns the new level when a press was released, else None."""
+    stepped = None
+    for pressed in edges:
+      if pressed:
+        self.pressed_at = now
+      elif self.pressed_at is not None:
+        held = now - self.pressed_at
+        self.pressed_at = None
+        if held <= GAP_BUTTON_MAX_HOLD_S:
+          stepped = next_gap_level(current_gap_level())
+          self.put_fn(FOLLOW_GAP_LEVEL_PARAM, stepped)
+          # This process sees its own step at once, not a second later.
+          _level_cache["level"] = stepped
+          _level_cache["t"] = time.monotonic()
+    return stepped
+
+
 def floor_table(level):
-  low = LOW_SPEED_FLOOR_S[parse_gap_level(level)]
-  return (low, low) + FLOOR_TR_S[2:]
+  return LEVEL_FLOOR_TR_S[parse_gap_level(level)]
 
 BAND_BP_KPH = (0.0, 30.0, 60.0, 100.0, 140.0)
 BAND_WIDTH_S = (0.4, 0.5, 0.5, 0.4, 0.3)

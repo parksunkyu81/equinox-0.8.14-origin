@@ -289,6 +289,15 @@ class CarInterface(CarInterfaceBase):
                 be.type = ButtonType.altButton3
             buttonEvents.append(be)
 
+        # Distance (FCA gap) button: one event per edge. The first frame only
+        # seeds prev_distance_button, so a button read as held at start-up
+        # does not count as a press.
+        if self.CS.distance_button != self.CS.prev_distance_button and self.CS.prev_cruise_buttons != CruiseButtons.INIT:
+            be = car.CarState.ButtonEvent.new_message()
+            be.type = ButtonType.gapAdjustCruise
+            be.pressed = bool(self.CS.distance_button)
+            buttonEvents.append(be)
+
         ret.buttonEvents = buttonEvents
         # TODO: JJS Move this to appropriate place (check other brands)
         EXTRA_GEARS = [GearShifter.sport, GearShifter.low, GearShifter.eco, GearShifter.manumatic]
