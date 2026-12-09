@@ -47,7 +47,12 @@ class Events:
   def __init__(self):
     self.events: List[int] = []
     self.static_events: List[int] = []
-    self.events_prev = dict.fromkeys(EVENTS.keys(), 0)
+    # Consecutive frames each event has been present, for create_alerts'
+    # creation_delay. Only events present last frame are kept; an absent
+    # event reads as 0. A full dict of every event name (~150) was rebuilt
+    # here and in clear() every frame -- and carstate makes a new Events
+    # every frame too.
+    self.events_prev: Dict[int, int] = {}
 
   @property
   def names(self) -> List[int]:
@@ -62,10 +67,8 @@ class Events:
     self.events.append(event_name)
 
   def clear(self) -> None:
-    # A set for the membership test: events_prev holds every event name (~150)
-    # and this used to scan the events list for each of them, every frame.
-    current = set(self.events)
-    self.events_prev = {k: (v + 1 if k in current else 0) for k, v in self.events_prev.items()}
+    prev = self.events_prev
+    self.events_prev = {k: prev.get(k, 0) + 1 for k in set(self.events) if k in EVENTS}
     self.events = self.static_events.copy()
 
   def any(self, event_type: str) -> bool:
@@ -84,7 +87,7 @@ class Events:
           if not isinstance(alert, Alert):
             alert = alert(*callback_args)
 
-          if DT_CTRL * (self.events_prev[e] + 1) >= alert.creation_delay:
+          if DT_CTRL * (self.events_prev.get(e, 0) + 1) >= alert.creation_delay:
             alert.alert_type = f"{EVENT_NAME[e]}/{et}"
             alert.event_type = et
             ret.append(alert)

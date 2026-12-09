@@ -172,6 +172,23 @@ class SubMaster:
       self.logMonoTime[s] = 0
       self.valid[s] = data.valid
 
+    # freq_ok as of the last change to recv_dts. The average only moves when a
+    # receive interval is appended, so it is recomputed then instead of
+    # summing every service's 100-entry history on every update.
+    self._freq_ok_cache = {s: self._calc_freq_ok(s) for s in services}
+    # Services with a rate, and how long each may go silent and stay alive
+    # (10x its period); the rest are always alive and freq_ok.
+    self._alive_limits = [(s, 10. / self.freq[s]) for s in services if self.freq[s] > 1e-5]
+    self._untimed = [s for s in services if not self.freq[s] > 1e-5]
+
+  def _calc_freq_ok(self, s: str) -> bool:
+    # freq_ok if average frequency is higher than 90% of expected frequency
+    if self.freq[s] > 1e-5:
+      avg_dt = sum(self.recv_dts[s]) / AVG_FREQ_HISTORY
+      expected_dt = 1 / (self.freq[s] * 0.90)
+      return avg_dt < expected_dt
+    return True
+
   def __getitem__(self, s: str) -> capnp.lib.capnp._DynamicStructReader:
     return self.data[s]
 
@@ -198,6 +215,7 @@ class SubMaster:
       if self.rcv_time[s] > 1e-5 and self.freq[s] > 1e-5 and (s not in self.non_polled_services) \
         and (s not in self.ignore_average_freq):
         self.recv_dts[s].append(cur_time - self.rcv_time[s])
+        self._freq_ok_cache[s] = self._calc_freq_ok(s)
 
       self.rcv_time[s] = cur_time
       self.rcv_frame[s] = self.frame
@@ -210,20 +228,16 @@ class SubMaster:
         self.alive[s] = True
 
     if not SIMULATION:
-      for s in self.data:
-        # arbitrary small number to avoid float comparison. If freq is 0, we can skip the check
-        if self.freq[s] > 1e-5:
-          # alive if delay is within 10x the expected frequency
-          self.alive[s] = (cur_time - self.rcv_time[s]) < (10. / self.freq[s])
-
-          # TODO: check if update frequency is high enough to not drop messages
-          # freq_ok if average frequency is higher than 90% of expected frequency
-          avg_dt = sum(self.recv_dts[s]) / AVG_FREQ_HISTORY
-          expected_dt = 1 / (self.freq[s] * 0.90)
-          self.freq_ok[s] = (avg_dt < expected_dt)
-        else:
-          self.freq_ok[s] = True
-          self.alive[s] = True
+      # arbitrary small number to avoid float comparison. If freq is 0, we can skip the check
+      alive, freq_ok, rcv_time, freq_ok_cache = self.alive, self.freq_ok, self.rcv_time, self._freq_ok_cache
+      for s, limit in self._alive_limits:
+        # alive if delay is within 10x the expected frequency
+        alive[s] = (cur_time - rcv_time[s]) < limit
+        # TODO: check if update frequency is high enough to not drop messages
+        freq_ok[s] = freq_ok_cache[s]
+      for s in self._untimed:
+        freq_ok[s] = True
+        alive[s] = True
 
   def all_alive(self, service_list=None) -> bool:
     if service_list is None:  # check all
