@@ -13,6 +13,11 @@ PROCESS_DIAGNOSTICS_PATH = os.getenv(
 CONTROLS_MISMATCH_DIAGNOSTICS_PATH = os.getenv(
   "CONTROLS_MISMATCH_DIAGNOSTICS_PATH", "/data/log/controls_mismatch_diagnostics.jsonl"
 )
+# process_diagnostics.jsonl had reached 50 MB (August to 2026-12-09) on an 89%
+# full /data. Past this size a JSON diagnostic file moves to <path>.1, replacing
+# the older one. controlsd_step_timing alone writes about 0.5 MB per driving hour,
+# so the two files keep roughly the last 30 hours of driving.
+JSON_DIAGNOSTIC_MAX_BYTES = 8 * 1024 * 1024
 ABORT_PROCESS_LOG_DIR = os.getenv("ABORT_PROCESS_LOG_DIR", "/data/log")
 KST = datetime.timezone(datetime.timedelta(hours=9), name="KST")
 
@@ -145,6 +150,11 @@ def _append_json_diagnostic(path, event_type, durable=False, **fields):
 
   try:
     line = (json.dumps(record, ensure_ascii=False, separators=(",", ":"), default=str) + "\n").encode("utf-8")
+    try:
+      if os.path.getsize(path) > JSON_DIAGNOSTIC_MAX_BYTES:
+        os.replace(path, path + ".1")
+    except OSError:
+      pass
     _append_bytes(path, line, durable=durable)
     return True
   except Exception:

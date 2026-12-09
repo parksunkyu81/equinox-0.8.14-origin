@@ -3,6 +3,7 @@
 #include <sched.h>
 #include <sys/cdefs.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -65,6 +66,10 @@
 constexpr uint64_t USB_POWER_MODE_STARTUP_GRACE_NS = 5ULL * 1000ULL * 1000ULL * 1000ULL;
 constexpr const char *BOARDD_SAFETY_DIAGNOSTICS_PATH = "/data/log/boardd_safety_diagnostics.jsonl";
 constexpr const char *BOARDD_CAN_DIAGNOSTICS_PATH = "/data/log/boardd_can_diagnostics.jsonl";
+// Both files grew without bound (24 MB and 12 MB by 2026-12-09 on an 89% full
+// /data). Past this size the file moves to <path>.1, replacing the older one,
+// like the other /data/log diagnostics.
+constexpr off_t BOARDD_DIAG_MAX_BYTES = 4 * 1024 * 1024;
 constexpr uint64_t CAN_RECV_DIAG_PERIOD_NS = 10ULL * 1000ULL * 1000ULL * 1000ULL;
 using namespace std::chrono_literals;
 
@@ -94,6 +99,10 @@ static void append_boardd_diagnostic(const char *path, const char *event_type,
   const std::string line =
     "{\"mono_time_ns\":" + std::to_string(nanos_since_boot()) +
     ",\"event_type\":\"" + event_type + "\"" + fields + "}\n";
+  struct stat st;
+  if (stat(path, &st) == 0 && st.st_size > BOARDD_DIAG_MAX_BYTES) {
+    rename(path, (std::string(path) + ".1").c_str());
+  }
   const int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0644);
   if (fd < 0) return;
 
@@ -214,6 +223,16 @@ static void append_boardd_panda_state_diagnostic(uint32_t index, const health_t 
 }
 
 static bool panda_diagnostic_state_changed(const health_t &before, const health_t &after) {
+  // The error counters count only with the ignition on. In power save after the
+  // ignition goes off, can_fwd_errs climbs on every health poll, and each step
+  // wrote a full record every 0.5 s until the panda went away (1080 lines in
+  // one boot by 2026-12-08).
+  const bool ignition_on = after.ignition_line_pkt != 0 || after.ignition_can_pkt != 0;
+  const bool counters_changed =
+         before.can_rx_errs_pkt != after.can_rx_errs_pkt ||
+         before.can_send_errs_pkt != after.can_send_errs_pkt ||
+         before.can_fwd_errs_pkt != after.can_fwd_errs_pkt ||
+         before.blocked_msg_cnt_pkt != after.blocked_msg_cnt_pkt;
   return before.ignition_line_pkt != after.ignition_line_pkt ||
          before.ignition_can_pkt != after.ignition_can_pkt ||
          before.controls_allowed_pkt != after.controls_allowed_pkt ||
@@ -223,10 +242,7 @@ static bool panda_diagnostic_state_changed(const health_t &before, const health_
          before.heartbeat_lost_pkt != after.heartbeat_lost_pkt ||
          before.usb_power_mode_pkt != after.usb_power_mode_pkt ||
          before.power_save_enabled_pkt != after.power_save_enabled_pkt ||
-         before.can_rx_errs_pkt != after.can_rx_errs_pkt ||
-         before.can_send_errs_pkt != after.can_send_errs_pkt ||
-         before.can_fwd_errs_pkt != after.can_fwd_errs_pkt ||
-         before.blocked_msg_cnt_pkt != after.blocked_msg_cnt_pkt ||
+         (ignition_on && counters_changed) ||
          before.faults_pkt != after.faults_pkt;
 }
 
