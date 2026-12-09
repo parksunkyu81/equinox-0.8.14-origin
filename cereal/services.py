@@ -48,57 +48,50 @@ DCAM_FREQ = 10. if not TICI else 20.
 # largest by a wide margin and whose content reaches carState/carControl
 # decoded anyway -- note this is what makes these logs unusable for
 # process_replay of controlsd, which feeds on `can`.
-#
-# TEMPORARY (2026-12-09, on request): every controlsd input is logged again --
-# can, sendcan, pandaStates, peripheralState, deviceState, managerState,
-# liveCalibration, liveLocationKalman, radarState, longitudinalPlan,
-# dynamicFollowData and the two camera states -- so controlsd can be replayed
-# off a drive and its optimisation checked for byte-identical output. Turn
-# these back to False once that drive is in hand.
 
 services = {
   # service: (should_log, frequency, qlog decimation (optional))
   # note: the "EncodeIdx" packets will still be in the log
   "sensorEvents": (False, 100., 100),
   "gpsNMEA": (False, 9.),
-  "deviceState": (True, 2., 1),
-  "can": (True, 100.),
+  "deviceState": (False, 2., 1),
+  "can": (False, 100.),
   "controlsState": (True, 100., 10),
-  "pandaStates": (True, 2., 1),
-  "peripheralState": (True, 2., 1),
-  "radarState": (True, 20., 5),
+  "pandaStates": (False, 2., 1),
+  "peripheralState": (False, 2., 1),
+  "radarState": (False, 20., 5),
   "roadEncodeIdx": (False, 20., 1),
   "liveTracks": (False, 20.),
-  "sendcan": (True, 100., 139),
+  "sendcan": (False, 100., 139),
   "logMessage": (False, 0.),
   "errorLogMessage": (True, 0., 1),
-  "liveCalibration": (True, 4., 4),
+  "liveCalibration": (False, 4., 4),
   "androidLog": (False, 0.),
   "carState": (True, 100., 10),
   "carControl": (True, 100., 10),
-  "longitudinalPlan": (True, 20., 5),
+  "longitudinalPlan": (False, 20., 5),
   "procLog": (False, 0.5),
   "gpsLocationExternal": (False, 10., 10),
   "ubloxGnss": (False, 10.),
   "qcomGnss": (False, 2.),
   "clocks": (False, 1., 1),
   "ubloxRaw": (False, 20.),
-  "liveLocationKalman": (True, 20., 5),
+  "liveLocationKalman": (False, 20., 5),
   "liveParameters": (True, 20., 5),
   "cameraOdometry": (False, 20., 5),
   "lateralPlan": (True, 20., 5),
   "thumbnail": (False, 0.2, 1),
   "carEvents": (True, 1., 1),
   "carParams": (True, 0.02, 1),
-  "roadCameraState": (True, 20., 20),
-  "driverCameraState": (True, DCAM_FREQ, DCAM_FREQ),
+  "roadCameraState": (False, 20., 20),
+  "driverCameraState": (False, DCAM_FREQ, DCAM_FREQ),
   "driverEncodeIdx": (False, DCAM_FREQ, 1),
   "driverState": (False, DCAM_FREQ, DCAM_FREQ / 2),
   "driverMonitoringState": (False, DCAM_FREQ, DCAM_FREQ / 2),
   "wideRoadEncodeIdx": (False, 20., 1),
   "wideRoadCameraState": (False, 20., 20),
   "modelV2": (True, 20., 40),
-  "managerState": (True, 2., 1),
+  "managerState": (False, 2., 1),
   "uploaderState": (False, 0., 1),
   "navInstruction": (False, 0., 10),
   "navRoute": (False, 0.),
@@ -106,7 +99,7 @@ services = {
   "roadLimitSpeed": (True, 20.),
   "liveTorqueParameters": (False, 4., 1),
   # shane
-  "dynamicFollowData": (True, 20.),
+  "dynamicFollowData": (False, 20.),
 
   # debug
   "testJoystick": (False, 0.),
