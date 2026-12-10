@@ -75,7 +75,7 @@ from selfdrive.controls.lib.traffic_light import TrafficLight
 from selfdrive.controls.lib.follow_accel_cap import (
   follow_accel_cap, hold_weight, SpeedHoldOffset, EASE_MPS3 as FOLLOW_CAP_EASE_MPS3)
 from selfdrive.controls.lib.pedal_hold_diag import PedalHoldDiag
-from selfdrive.controls.lib.dynamic_follow.follow_gap import FOLLOW_LEARN_PARAM, GapLevelButton, floor_tr
+from selfdrive.controls.lib.dynamic_follow.follow_gap import FOLLOW_LEARN_PARAM, floor_tr
 from selfdrive.controls.lib.dynamic_follow.follow_gap import band as follow_band
 from selfdrive.process_diagnostics import (append_controls_mismatch_diagnostic,
                                           append_process_diagnostic)
@@ -617,9 +617,6 @@ class Controls:
         # (each controlsd start) begins again from MID with no votes.
         self.comma_pedal_auto = CommaPedalAutoLearner(put_fn=put_nonblocking)
         self.comma_pedal_auto_selected = False
-        # Steering-wheel distance (FCA gap) button -> FollowGapLevel, like a
-        # tap on the onroad TR tile. Written off-thread (put_nonblocking).
-        self.gap_level_button = GapLevelButton(put_fn=put_nonblocking)
         # Traffic jam (60 s mean speed < 25 km/h): the follow and pedal AUTO
         # learners do not learn from the driver's presses there.
         self.jam_detector = JamDetector()
@@ -2949,10 +2946,6 @@ class Controls:
         t_publish = sec_since_boot()
 
         self.update_button_timers(CS.buttonEvents)
-        gap_edges = [b.pressed for b in CS.buttonEvents
-                     if b.type == ButtonEvent.Type.gapAdjustCruise]
-        if gap_edges:
-            self.gap_level_button.update(gap_edges, sec_since_boot())
         self._record_step_timing(start_time, t_sample, t_events, t_transition,
                                  t_control, t_publish, sec_since_boot())
 

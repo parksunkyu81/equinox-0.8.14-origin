@@ -19,11 +19,6 @@ class CarState(CarStateBase):
     self.adaptive_Cruise = False
     self.enable_lkas = False
     self.main_on = False
-    # Steering-wheel distance button (the forward-collision-alert gap button
-    # on a car without ACC). interface.py turns its edges into
-    # gapAdjustCruise events; controlsd steps FollowGapLevel on release.
-    self.distance_button = 0
-    self.prev_distance_button = 0
 
   def update(self, pt_cp, loopback_cp):
     ret = car.CarState.new_message()
@@ -33,8 +28,6 @@ class CarState(CarStateBase):
 
     self.prev_cruise_buttons = self.cruise_buttons
     self.cruise_buttons = pt_cp.vl["ASCMSteeringButton"]["ACCButtons"]
-    self.prev_distance_button = self.distance_button
-    self.distance_button = int(pt_cp.vl["ASCMSteeringButton"]["DistanceButton"])
 
     ret.wheelSpeeds = self.get_wheel_speeds(
       pt_cp.vl["EBCMWheelSpdFront"]["FLWheelSpd"],
@@ -156,7 +149,6 @@ class CarState(CarStateBase):
       ("AcceleratorPedal2", "AcceleratorPedal2"),
       ("CruiseState", "AcceleratorPedal2"),
       ("ACCButtons", "ASCMSteeringButton"),
-      ("DistanceButton", "ASCMSteeringButton"),
       ("SteeringWheelAngle", "PSCMSteeringAngle"),
       ("SteeringWheelRate", "PSCMSteeringAngle"),
       ("YawRate2", "EBCMVehicleDynamic"),

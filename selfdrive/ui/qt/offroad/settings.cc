@@ -603,7 +603,7 @@ CommunityPanel::CommunityPanel(QWidget* parent) : QWidget(parent) {
   // TR (following gap) level: SHT / MID / LONG picks one of the three floor
   // tables of dynamic_follow/follow_gap.py (LEVEL_FLOOR_TR_S, every speed).
   // plannerd and controlsd re-read FollowGapLevel once a second; the onroad
-  // TR tile and the steering-wheel distance button cycle it too.
+  // TR tile cycles it too.
   QString follow_gap_level = QString::fromStdString(
     Params().get("FollowGapLevel")).trimmed().toLower();
   if (follow_gap_level != "sht" && follow_gap_level != "mid" && follow_gap_level != "long") {

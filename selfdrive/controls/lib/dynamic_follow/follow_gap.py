@@ -7,10 +7,9 @@ selectable profiles: the gap is an elastic band per speed.
 
 * floor_tr(v): the closest the car may run, from the brake-free analysis of a
   lead slowing by 10 km/h over 3 s with the car coasting after 0.8 s. The
-  driver's FollowGapLevel (Community menu, the onroad TR tile, or the
-  steering-wheel distance button) picks one of three tables over the whole
-  speed range; MID is the original floor. See LEVEL_FLOOR_TR_S for where the
-  SHT and LONG offsets come from.
+  driver's FollowGapLevel (Community menu or the onroad TR tile) picks one
+  of three tables over the whole speed range; MID is the original floor.
+  See LEVEL_FLOOR_TR_S for where the SHT and LONG offsets come from.
 
 * The band runs from the floor to floor + width * scale. Inside it the gap is
   allowed to drift. When the lead pulls away the target leans to the middle of
@@ -38,9 +37,9 @@ from common.numpy_fast import clip, interp
 # gap_scale back from it. Lives here so neither side imports the other.
 FOLLOW_LEARN_PARAM = "CommaFollowLearn"
 
-# Driver's gap level (Community menu "TR", a tap on the onroad TR tile, or the
-# steering-wheel distance button). Each level is a floor over the whole speed
-# range; the elastic band (BAND_WIDTH_S * scale) sits on top of it unchanged.
+# Driver's gap level (Community menu "TR", or a tap on the onroad TR tile).
+# Each level is a floor over the whole speed range; the elastic band
+# (BAND_WIDTH_S * scale) sits on top of it unchanged.
 FOLLOW_GAP_LEVEL_PARAM = "FollowGapLevel"
 FOLLOW_GAP_LEVELS = ("sht", "mid", "long")
 DEFAULT_GAP_LEVEL = "mid"
@@ -97,42 +96,6 @@ def current_gap_level():
     except Exception:
       pass   # keep the last good level
   return _level_cache["level"]
-
-
-def next_gap_level(level):
-  """SHT -> MID -> LONG -> SHT, the order of the onroad TR tile."""
-  i = FOLLOW_GAP_LEVELS.index(parse_gap_level(level))
-  return FOLLOW_GAP_LEVELS[(i + 1) % len(FOLLOW_GAP_LEVELS)]
-
-
-# The steering-wheel distance button (the FCA gap button on a car without
-# ACC) steps the level like a tap on the TR tile, on release. A hold longer
-# than this is not a step: some clusters cycle their own setting on a hold.
-GAP_BUTTON_MAX_HOLD_S = 2.0
-
-
-class GapLevelButton:
-  def __init__(self, put_fn):
-    self.put_fn = put_fn
-    self.pressed_at = None
-
-  def update(self, edges, now):
-    """edges: pressed flags of this frame's distance-button events, in order.
-    Returns the new level when a press was released, else None."""
-    stepped = None
-    for pressed in edges:
-      if pressed:
-        self.pressed_at = now
-      elif self.pressed_at is not None:
-        held = now - self.pressed_at
-        self.pressed_at = None
-        if held <= GAP_BUTTON_MAX_HOLD_S:
-          stepped = next_gap_level(current_gap_level())
-          self.put_fn(FOLLOW_GAP_LEVEL_PARAM, stepped)
-          # This process sees its own step at once, not a second later.
-          _level_cache["level"] = stepped
-          _level_cache["t"] = time.monotonic()
-    return stepped
 
 
 def floor_table(level):
