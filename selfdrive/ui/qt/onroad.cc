@@ -4005,10 +4005,11 @@ void NvgWindow::drawThermal(QPainter &p) {
   // the 페달 신호 tile, left edges aligned, with the traffic light right of it.
   // =========================
   constexpr int STRIP_W = THERMAL_W;
-  // Padding and gaps tightened with the 2026-12-04 shrink (16 / 12 before).
-  const int pad = 10;
+  // Padding and gaps tightened with the 2026-12-04 shrink (16 / 12 before),
+  // and the side padding again for the 2026-12-10 readings (10 before).
+  const int pad = 5;
   const int col_w = (STRIP_W - pad * 2) / 3;
-  const int value_label_gap = 9;
+  const int value_label_gap = 10;   // 9 before the 2026-12-10 15% growth
 
   // Size the value font so the widest reading ("100%") fits its column with a
   // few px to spare; measured from fixed reference strings, never the live
@@ -4019,10 +4020,13 @@ void NvgWindow::drawThermal(QPainter &p) {
   // tightBoundingRect calls (glyph outlines) each time.
   // Both fonts 10% larger with the strip's 10% height, then 5% more
   // (2026-12-07, on request).
-  constexpr int LABEL_PT = 24;   // 21 + 10% + 5%; 25 before the 2026-12-04 shrink
+  // 15% more with the strip's 15% height (2026-12-10, on request).
+  constexpr int LABEL_PT = 28;   // 24 + 15%; 21 + 10% + 5% before
   // The widest reading's ink, a few px under the 85 px column so the three
   // readings sit close but apart (96 in 113 px columns before).
-  constexpr int VALUE_FIT_W = 89;   // 33 px readings (28 -> 31 -> 33), inside the 94 px column
+  // 2026-12-10: the 15% taller strip kept its width, so the readings grow as
+  // far as the 97 px column allows (~8%), not the full 15%.
+  constexpr int VALUE_FIT_W = 96;   // 89 before (33 px readings), inside the 97 px column
   static int fit_col_w = -1, value_pt = 42, val_ink_h = 0, lab_ink_h = 0;
   if (col_w != fit_col_w) {
     fit_col_w = col_w;

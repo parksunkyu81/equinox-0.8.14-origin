@@ -33,7 +33,7 @@ constexpr int RIGHT_COLUMN_MARGIN = 21;
 // Later the same day both grew 10% with the panel's cells (139 wide).
 constexpr int THERMAL_ROW_W = 556;   // 4 cells of 139
 constexpr int THERMAL_W = 303;   // 275 + 10%
-constexpr int THERMAL_H = 81;    // 74 + 10% (2026-12-07, on request; 89 before 12-04)
+constexpr int THERMAL_H = 93;    // 81 + 15% (2026-12-10, on request); 74 + 10% on 12-07, 89 before 12-04
 struct RightColumnLayout {
   QRect turn_box;
 };
