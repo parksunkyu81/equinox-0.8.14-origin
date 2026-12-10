@@ -117,6 +117,18 @@ DRIVER_HELP_ON_NM = 1.0          # toward the turn, same as STEER_THRESHOLD
 DRIVER_HELP_OFF_NM = 0.5
 DRIVER_HELP_OFF_S = 0.1
 
+# Same rule through a nav (ATC) turn, keyed on the turn desire instead of the
+# plan. The model bends its path late, or the wrong way, for 1-3 s after the
+# turn desire starts, so a driver who starts the turn by hand had the command
+# pushing the wheel back: 2026-12-08..10 rlogs, 34 episodes in 316 s of turn
+# desire (9.5% of it), 17 of them at the full command, mostly with the plan's
+# lateral accel still ~0 (so DRIVER_HELP_DES_MIN never armed) and half above
+# 20 km/h (no yield either). 12-10 boot 7365 s: 30 km/h, driver 3.2 Nm left,
+# command -1.00 right for 1 s. While the turn desire is on and the driver turns
+# toward it, the command may not point against the turn; it can still ease off
+# to zero, and the latch ends when the hand lets go (same 0.5 Nm / 0.1 s).
+TURN_HELP_MAX_SPEED = 50.0 / 3.6
+
 
 class DriverHelpFloor:
   """Track a driver helping the turn; update() returns the turn's lateral
@@ -126,21 +138,34 @@ class DriverHelpFloor:
 
   def reset(self):
     self.direction = 0.0
+    self.by_turn = False
     self.off_t = 0.0
 
-  def update(self, v_ego, driver_torque, desired_lat_accel):
+  def update(self, v_ego, driver_torque, desired_lat_accel, turn_dir=0.0):
+    """turn_dir: lateral accel direction of an active nav turn desire (+1/-1), else 0."""
     # Driver torque pushes lateral accel toward -sign(driver_torque).
     des_dir = 1.0 if desired_lat_accel > 0 else -1.0
     if self.direction == 0.0:
-      if (v_ego < DRIVER_HELP_MAX_SPEED and abs(desired_lat_accel) >= DRIVER_HELP_DES_MIN and
-          -driver_torque * des_dir >= DRIVER_HELP_ON_NM):
+      if (turn_dir != 0.0 and v_ego < TURN_HELP_MAX_SPEED and
+          -driver_torque * turn_dir >= DRIVER_HELP_ON_NM):
+        self.direction = turn_dir
+        self.by_turn = True
+        self.off_t = 0.0
+      elif (v_ego < DRIVER_HELP_MAX_SPEED and abs(desired_lat_accel) >= DRIVER_HELP_DES_MIN and
+            -driver_torque * des_dir >= DRIVER_HELP_ON_NM):
         self.direction = des_dir
+        self.by_turn = False
         self.off_t = 0.0
     else:
       help_nm = -driver_torque * self.direction
       self.off_t = self.off_t + DT_CTRL if help_nm < DRIVER_HELP_OFF_NM else 0.0
-      if (self.off_t >= DRIVER_HELP_OFF_S - 1e-6 or abs(desired_lat_accel) < DRIVER_HELP_DES_OFF or
-          v_ego >= DRIVER_HELP_MAX_SPEED or des_dir != self.direction):
+      if self.off_t >= DRIVER_HELP_OFF_S - 1e-6:
+        self.reset()
+      elif self.by_turn:
+        if v_ego >= TURN_HELP_MAX_SPEED:
+          self.reset()
+      elif (abs(desired_lat_accel) < DRIVER_HELP_DES_OFF or
+            v_ego >= DRIVER_HELP_MAX_SPEED or des_dir != self.direction):
         self.reset()
     return self.direction
 
@@ -174,6 +199,9 @@ class LatControlTorque(LatControl):
     self._last_requested_steer = 0.0
     self._last_applied_steer = 0.0
     self.driver_help = DriverHelpFloor()
+    # Lateral accel direction of the nav turn desire (+1/-1, 0 = none); set by
+    # controlsd from lateralPlan.desire before update().
+    self.turn_dir = 0.0
 
   def reset(self):
     super().reset()
@@ -282,7 +310,8 @@ class LatControlTorque(LatControl):
         desired_lateral_accel, actual_lateral_accel)
       if yield_cap is not None:
         output_torque = clip(output_torque, -yield_cap, yield_cap)
-      help_dir = self.driver_help.update(CS.vEgo, CS.steeringTorque, desired_lateral_accel)
+      help_dir = self.driver_help.update(CS.vEgo, CS.steeringTorque, desired_lateral_accel,
+                                         self.turn_dir)
       if help_dir > 0:
         output_torque = max(output_torque, 0.0)
       elif help_dir < 0:

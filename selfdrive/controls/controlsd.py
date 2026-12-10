@@ -2370,6 +2370,15 @@ class Controls:
                                                                                    CC.latActive,
                                                                                    self.straight_wobble_filter,
                                                                                    self.sm.updated['lateralPlan'])
+            # Nav turn side for the torque controller's driver-help floor.
+            # Lateral accel is negative to the left on this car (driver torque
+            # > 0 turns left and pushes it toward -sign).
+            if lat_plan.desire == log.LateralPlan.Desire.turnLeft:
+                self.LaC.turn_dir = -1.0
+            elif lat_plan.desire == log.LateralPlan.Desire.turnRight:
+                self.LaC.turn_dir = 1.0
+            else:
+                self.LaC.turn_dir = 0.0
             actuators.steer, actuators.steeringAngleDeg, lac_log = self.LaC.update(CC.latActive, CS, self.VM, params,
                                                                                    self.last_actuators,
                                                                                    self.steer_limited,
