@@ -6,10 +6,12 @@ it lets the car shed by coasting before the driver has to brake. There are no
 selectable profiles: the gap is an elastic band per speed.
 
 * floor_tr(v): the closest the car may run, from the brake-free analysis of a
-  lead slowing by 10 km/h over 3 s with the car coasting after 0.8 s. The
-  driver's FollowGapLevel (Community menu or the onroad TR tile) picks one
-  of three tables over the whole speed range; MID is the original floor.
-  See LEVEL_FLOOR_TR_S for where the SHT and LONG offsets come from.
+  lead slowing by 10 km/h over 3 s with the car coasting after 0.8 s. Below
+  20 km/h it is the driver's FollowGapLevel: SHT 0.8 s, MID 0.9 s (default),
+  LONG 1.0 s -- stops there need the brake whatever the gap, and a wider gap
+  only invites cut-ins. 30-70 km/h is raised to 1.0 s, where
+  the gap decides most brake presses. From 100 km/h the earlier speed floor
+  already had margin and is kept.
 
 * The band runs from the floor to floor + width * scale. Inside it the gap is
   allowed to drift. When the lead pulls away the target leans to the middle of
@@ -37,39 +39,16 @@ from common.numpy_fast import clip, interp
 # gap_scale back from it. Lives here so neither side imports the other.
 FOLLOW_LEARN_PARAM = "CommaFollowLearn"
 
+FLOOR_BP_KPH = (0.0, 20.0, 30.0, 60.0, 70.0, 80.0, 100.0, 120.0, 140.0)
+FLOOR_TR_S = (0.9, 0.9, 1.0, 1.0, 1.0, 1.05, 1.1, 1.2, 1.3)   # MID
+
 # Driver's gap level (Community menu "TR", or a tap on the onroad TR tile).
-# Each level is a floor over the whole speed range; the elastic band
-# (BAND_WIDTH_S * scale) sits on top of it unchanged.
+# It moves only the 0-20 km/h floor; from 30 km/h up all three are the same.
 FOLLOW_GAP_LEVEL_PARAM = "FollowGapLevel"
 FOLLOW_GAP_LEVELS = ("sht", "mid", "long")
 DEFAULT_GAP_LEVEL = "mid"
-
-# From the 12-08/12-09 rlogs (3.4 h, openpilot engaged 99% of the moving
-# time, vision lead): the gap the driver closed to with the gas (median 1.1-
-# 1.25 s equivalent TR at 15-60 km/h) and the gap at which the driver braked
-# on a closing lead (median 0.66 s at 15-30, 1.1-1.35 s from 30 km/h).
-# Engaged steady gaps run 0.4-0.7 s above the planned TR (the car lags the
-# plan), so a level moves the real gap by about its own offset.
-# * MID: the original floor, unchanged.
-# Scored against those presses with the band's middle (floor + width/2 at
-# the learned scale 1.07) as the planned gap:
-# * SHT: -0.1 s, except at 30 km/h. There, with the learned coast of 0.27-
-#   0.31 m/s^2, the brake-free analysis already asks 1.13 s; 0.95 keeps SHT
-#   within 0.05 s of MID. The share of gas presses that wanted a closer gap
-#   than planned drops from 54-65% (MID) to 31-46% at 15-60 km/h; the share
-#   of closing-lead brake presses the plan already backed off for drops 0-16
-#   points -- the price of the shorter gap.
-# * LONG: +0.15 s, and 1.25 s at 30-60 km/h so LONG clears that brake-free
-#   1.13 s with margin. It backs off for 0-45 points more of the closing-lead
-#   brake presses than MID, with 54-82% of gas presses then wanting closer.
-FLOOR_BP_KPH = (0.0, 20.0, 30.0, 45.0, 60.0, 70.0, 80.0, 100.0, 120.0, 140.0)
-LEVEL_FLOOR_TR_S = {
-  "sht":  (0.8, 0.8, 0.95, 0.9, 0.9, 0.9, 0.95, 1.0, 1.1, 1.2),
-  "mid":  (0.9, 0.9, 1.0, 1.0, 1.0, 1.0, 1.05, 1.1, 1.2, 1.3),
-  "long": (1.0, 1.05, 1.25, 1.25, 1.25, 1.2, 1.2, 1.25, 1.35, 1.45),
-}
-FLOOR_TR_S = LEVEL_FLOOR_TR_S["mid"]
-MIN_FOLLOW_TR = min(min(t) for t in LEVEL_FLOOR_TR_S.values())
+LOW_SPEED_FLOOR_S = {"sht": 0.8, "mid": 0.9, "long": 1.0}
+MIN_FOLLOW_TR = min(LOW_SPEED_FLOOR_S.values())
 GAP_LEVEL_REFRESH_S = 1.0
 
 _level_cache = {"level": DEFAULT_GAP_LEVEL, "t": -1e9}
@@ -99,7 +78,8 @@ def current_gap_level():
 
 
 def floor_table(level):
-  return LEVEL_FLOOR_TR_S[parse_gap_level(level)]
+  low = LOW_SPEED_FLOOR_S[parse_gap_level(level)]
+  return (low, low) + FLOOR_TR_S[2:]
 
 BAND_BP_KPH = (0.0, 30.0, 60.0, 100.0, 140.0)
 BAND_WIDTH_S = (0.4, 0.5, 0.5, 0.4, 0.3)

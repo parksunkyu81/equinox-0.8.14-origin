@@ -159,14 +159,6 @@ PEDAL_FALL_HARD_DECEL = -0.50
 POST_BRAKE_HOLD_S = 0.3
 POST_BRAKE_RAMP_S = 2.0
 POST_BRAKE_RISE_SCALE = 0.5
-# ... but not toward a lead that is pulling away with room in front. On the
-# 12-01..12-10 drives, after a brake release with the lead not closing and left
-# alone for 3 s, the pedal was still at 0.08 after 1 s and the car still
-# slowing (-0.26 m/s^2 at 1 s, -0.04 at 2 s); 165 + 28 releases ended in the
-# driver's own gas within 1.5 s instead. The halving is meant for a brake the
-# driver used against the lead; a lead opening away is not that, so the ramp
-# returns to full rate in proportion to lead_freedom (room and opening both
-# present, lead in range). The 0.3 s hold stays.
 
 # Under this speed a brake release means "move off", not "stay slow".
 LOW_SPEED_KPH = 8.0
@@ -206,9 +198,9 @@ def pedal_fall_rate(v_ego=0.0, fall_limit_ok=False, hard_decel=False,
   return PEDAL_FALL_PER_S
 
 
-def lead_freedom(v_ego=0.0, lead_valid=False, lead_distance=0.0,
-                 lead_rel_speed=0.0, desired_tr=PEDAL_RISE_DEFAULT_TR_S):
-  """0..1: how much room and opening rate the lead leaves (1 with no lead in range).
+def pedal_rise_rate(v_ego=0.0, lead_valid=False, lead_distance=0.0,
+                    lead_rel_speed=0.0, desired_tr=PEDAL_RISE_DEFAULT_TR_S):
+  """Return the allowed pedal rise rate for the current lead picture.
 
   Room and opening rate both have to be there. A large gap to a lead that is
   braking is not room, and a lead pulling away from two metres is not either.
@@ -216,9 +208,9 @@ def lead_freedom(v_ego=0.0, lead_valid=False, lead_distance=0.0,
   v_ego = max(0.0, _finite(v_ego, 0.0))
   lead_distance = max(0.0, _finite(lead_distance, 0.0))
   if not bool(lead_valid) or lead_distance <= 0.0:
-    return 1.0
+    return PEDAL_RISE_FREE_PER_S
   if lead_distance >= PEDAL_RISE_FREE_GAP_M:
-    return 1.0
+    return PEDAL_RISE_FREE_PER_S
 
   room_tr = min(PEDAL_RISE_ROOM_TR_S,
                 max(0.0, _finite(desired_tr, PEDAL_RISE_DEFAULT_TR_S)))
@@ -226,13 +218,7 @@ def lead_freedom(v_ego=0.0, lead_valid=False, lead_distance=0.0,
   room = _clip01((lead_distance - room_gap) / PEDAL_RISE_GAP_FULL_MARGIN_M)
   opening = _clip01(_finite(lead_rel_speed, 0.0) /
                     PEDAL_RISE_OPENING_FULL_VREL_MS)
-  return min(room, opening)
-
-
-def pedal_rise_rate(v_ego=0.0, lead_valid=False, lead_distance=0.0,
-                    lead_rel_speed=0.0, desired_tr=PEDAL_RISE_DEFAULT_TR_S):
-  """Return the allowed pedal rise rate for the current lead picture."""
-  freedom = lead_freedom(v_ego, lead_valid, lead_distance, lead_rel_speed, desired_tr)
+  freedom = min(room, opening)
   return PEDAL_RISE_PER_S + (PEDAL_RISE_FREE_PER_S - PEDAL_RISE_PER_S) * freedom
 
 
@@ -334,12 +320,7 @@ class CommaPedalRiseLimiter:
     if self.post_brake_elapsed < hold_s:
       rate = 0.0
     elif self.post_brake_elapsed < hold_s + POST_BRAKE_RAMP_S:
-      # Relief only toward a lead in range: with none, the driver braked for
-      # something else (a turn, a bump, a camera) and the halving stays.
-      d = _finite(lead_distance, 0.0)
-      relief = (lead_freedom(v_ego, lead_valid, lead_distance, lead_rel_speed, desired_tr)
-                if bool(lead_valid) and 0.0 < d < PEDAL_RISE_FREE_GAP_M else 0.0)
-      rate = self.base_rise_rate * (POST_BRAKE_RISE_SCALE + (1.0 - POST_BRAKE_RISE_SCALE) * relief)
+      rate = self.base_rise_rate * POST_BRAKE_RISE_SCALE
     else:
       rate = self.base_rise_rate
       self.post_brake_elapsed = math.inf

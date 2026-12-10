@@ -245,7 +245,7 @@ bool NvgWindow::hitTrTile(const QPoint &pos) const {
 }
 
 // Tapping the TR tile steps FollowGapLevel (Community "TR following distance"):
-// the floor table of dynamic_follow/follow_gap.py over every speed.
+// the 0-20 km/h floor of dynamic_follow/follow_gap.py, 0.8 / 0.9 / 1.0 s.
 static QString nextFollowGapLevel(const QString &cur) {
   if (cur == "sht") return "mid";
   if (cur == "mid") return "long";

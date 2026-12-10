@@ -18,7 +18,6 @@ from selfdrive.controls.lib.model_data_validation import as_finite_vector
 from selfdrive.controls.lib.follow_accel_cap import (
   coast_decel, follow_accel_cap, EASE_MPS3 as FOLLOW_CAP_EASE_MPS3)
 from selfdrive.controls.lib.dynamic_follow.follow_gap import floor_tr, band
-from selfdrive.controls.lib.follow_catch_up import FollowCatchUp, CatchUpLog, apply_accel_floor
 from selfdrive.swaglog import cloudlog
 
 
@@ -95,9 +94,6 @@ class Planner:
     self.last_vision_lead_mono_time = 0
     self.lead_loss_blend_remaining = 0.0
     self.follow_accel_cap = math.inf
-    self.catch_up = FollowCatchUp(DT_MDL)
-    self.catch_up_log = CatchUpLog(DT_MDL)
-    self.catch_up_accel = 0.0
 
     self.a_desired = init_a
     self.v_desired_filter = FirstOrderFilter(init_v, 2.0, DT_MDL)
@@ -234,29 +230,6 @@ class Planner:
     self.v_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.v_solution)
     self.a_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC, self.mpc.a_solution)
     self.j_desired_trajectory = np.interp(T_IDXS[:CONTROL_N], T_IDXS_MPC[:-1], self.mpc.j_solution)
-
-    # Close a gap that has opened up behind the planned one (follow_catch_up.py):
-    # an acceleration floor under the plan, inside this frame's ceiling.
-    self.catch_up_accel = 0.0
-    if self.CP.enableGasInterceptor:
-      lead = sm['radarState'].leadOne
-      leads = sm['modelV2'].leadsV3
-      a_lead_model = float(leads[0].a[0]) if len(leads) and len(leads[0].a) else 0.0
-      df = self.mpc.dynamic_follow
-      self.catch_up_accel = self.catch_up.update(
-        not reset_state and not sm['carState'].standstill and not sm['carState'].brakePressed,
-        v_ego, bool(lead.status), float(lead.dRel), float(lead.vRel), a_lead_model,
-        float(self.mpc.desired_TR), coast_decel(df.coast_curve, v_ego), df.lift_margin, floor_tr(v_ego))
-      raised = 0.0
-      if self.catch_up_accel > 0.0:
-        a0 = float(self.a_desired_trajectory[0])
-        v_new, a_new = apply_accel_floor(self.v_desired_trajectory, self.a_desired_trajectory,
-                                         T_IDXS[:CONTROL_N], self.catch_up_accel, accel_limits_turns[1])
-        self.v_desired_trajectory = np.array(v_new)
-        self.a_desired_trajectory = np.array(a_new)
-        raised = float(a_new[0]) - a0
-      self.catch_up_log.update(self.catch_up_accel, raised, v_ego, self.catch_up.excess, self.catch_up.reason,
-                               bool(sm['carState'].brakePressed), bool(sm['carState'].gasPressed))
 
     self.fcw = self.mpc.crash_cnt > 5
     if self.fcw:
