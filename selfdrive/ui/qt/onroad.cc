@@ -2367,9 +2367,11 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     // same cells as before (pedal_tile_rect_ and the others are the cells).
     // 2026-12-04, on request: 10% wider and 5% taller than the 126 px
     // squares (139 x 132); the panel's bottom stays, it grows upward.
+    // 2026-12-10, on request: the title band 10% taller (44 -> 48) and the
+    // cells with it, so the values keep their room.
     constexpr int CELL_W = 139;
-    constexpr int CELL_H = 132;
-    constexpr int HEAD_H = 44;      // title band (38 before 2026-12-06)
+    constexpr int CELL_H = 136;     // 132 before 2026-12-10
+    constexpr int HEAD_H = 48;      // title band (44 before 2026-12-10, 38 before 12-06)
     constexpr int PANEL_R = 12;     // panel corner radius
     constexpr int PANEL_GAP = 19;   // the old block's clearance, for the badge gap below
     // Title band and title text: blue band, white Noto Sans KR Bold up to
@@ -2427,10 +2429,11 @@ void NvgWindow::drawBottomIcons(QPainter &p) {
     auto cellTitle = [&](const QRect &c, const QString &label) {
       static auto *title_fit = new QHash<QString, int>;
       if (!title_fit->contains(label)) {
-        int fit = 30;
+        // 33 px, 10% more with the band (30 and CELL_W - 12 before 2026-12-10).
+        int fit = 33;
         for (; fit > 12; fit--) {
           configFont(p, TITLE_FONT, fit, "Bold");
-          if (QFontMetrics(p.font()).horizontalAdvance(label) <= CELL_W - 12) break;
+          if (QFontMetrics(p.font()).horizontalAdvance(label) <= CELL_W - 6) break;
         }
         title_fit->insert(label, fit);
       }
