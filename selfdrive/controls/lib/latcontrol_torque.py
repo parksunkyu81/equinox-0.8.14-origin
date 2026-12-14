@@ -127,6 +127,11 @@ DRIVER_HELP_OFF_S = 0.1
 # command -1.00 right for 1 s. While the turn desire is on and the driver turns
 # toward it, the command may not point against the turn; it can still ease off
 # to zero, and the latch ends when the hand lets go (same 0.5 Nm / 0.1 s).
+# Easing to zero made the wheel go slack as soon as the driver helped: the
+# plan reads the turn later and flatter than the hand, so the PID always
+# wanted to back off. 2026-12-13 drive: the command was ~0 in 74% of turn-help
+# time. The turn-help floor is now the plan's own feedforward. Open-loop replay
+# through the GM limiter, 12-11..13: see the commit message.
 TURN_HELP_MAX_SPEED = 50.0 / 3.6
 
 
@@ -312,10 +317,25 @@ class LatControlTorque(LatControl):
         output_torque = clip(output_torque, -yield_cap, yield_cap)
       help_dir = self.driver_help.update(CS.vEgo, CS.steeringTorque, desired_lateral_accel,
                                          self.turn_dir)
-      if help_dir > 0:
-        output_torque = max(output_torque, 0.0)
-      elif help_dir < 0:
-        output_torque = min(output_torque, 0.0)
+      if help_dir != 0.0:
+        floor = 0.0
+        if self.driver_help.by_turn:
+          # Nav turn: keep at least the plan's own feedforward toward the
+          # turn (no error-based friction, which backs off once the hand has
+          # the car past the plan). See TURN_HELP_* above.
+          plan_ff = self.torque_from_lateral_accel(
+            lateral_accel_value=(
+              desired_lateral_accel -
+              params.roll * ACCELERATION_DUE_TO_GRAVITY),
+            torque_params=torque_params,
+            lateral_accel_error=0.0,
+            lateral_accel_deadzone=lateral_accel_deadzone,
+            friction_compensation=True)
+          floor = clip(plan_ff * help_dir, 0.0, self.steer_max)
+        if help_dir > 0:
+          output_torque = max(output_torque, floor)
+        else:
+          output_torque = min(output_torque, -floor)
 
       angle_steers_des = math.degrees(
         VM.get_steer_from_curvature(
